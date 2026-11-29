@@ -378,6 +378,7 @@ body {
 }
 @keyframes art-rise { from { opacity: 0; transform: translate(-50%, 4px); } to { opacity: 1; transform: translate(-50%, 0); } }
 .art-icon-button { flex: none; width: var(--art-control-sm); padding: 0; }
+.art-zoom-button { flex: none; min-width: 56px; padding: 0 var(--art-space-6); font-variant-numeric: tabular-nums; }
 .art-icon-button[aria-pressed="true"] { background: var(--dsw-alias-interactive-bg-hover-accent); color: var(--dsw-alias-label-primary); }
 .art-meta-dot { color: var(--dsw-alias-label-tertiary); padding: 0 var(--art-space-2); }
 .art-ask { flex: none; white-space: nowrap; }

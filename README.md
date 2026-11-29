@@ -78,7 +78,7 @@ The screenshots use a sample checkout project. Its numbers and names are illustr
 
 ### Pages
 
-A page is one HTML document. It renders in a sandbox with scripts allowed and every network request blocked, so inline every style, script, and image. Preview renders the page and Code edits it. Save or Ctrl/Cmd+S writes a version. A page that declares `<meta name="color-scheme" content="light dark">` follows the Harness dark theme; without the meta it keeps its light colors.
+A page is one HTML document. It renders in a sandbox with scripts allowed and every network request blocked, so inline every style, script, and image. Preview renders the page and Code edits it. Ctrl or Cmd with the wheel, or with `+`, `-`, or `0`, zooms the preview. The header percentage shows the scale and offers a reset. Save or Ctrl/Cmd+S writes a version. A page that declares `<meta name="color-scheme" content="light dark">` follows the Harness dark theme; without the meta it keeps its light colors.
 
 A page write returns warnings for a network URL, a browser storage API, a fixed width over 960 pixels, a missing viewport meta, a literal color or font, and a page that uses no built-in tokens. Warnings describe the source and do not block the save.
 

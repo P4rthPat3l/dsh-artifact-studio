@@ -1,6 +1,21 @@
 import { useEffect, useRef, useState } from 'react';
-import { PAGE_TOKEN_CSS, PREVIEW_SANDBOX, linkFrom, pageDocument, selectionFrom } from './frames.js';
+import { clampZoom, wheelZoom } from './canvas/zoom.js';
+import { PAGE_TOKEN_CSS, PREVIEW_SANDBOX, linkFrom, pageDocument, selectionFrom, zoomFrom } from './frames.js';
 import { openPageLink } from './runtime.js';
+
+/** One step of the page zoom keys and menu, matching the sheet's. */
+const ZOOM_STEP = 1.25;
+
+/**
+ * The scale a page zoom key applies.
+ * @param zoom the current scale.
+ * @param action the key's direction.
+ * @returns the scale, inside the range the plugin's zoom controls offer.
+ */
+export function stepPageZoom(zoom: number, action: 'in' | 'out' | 'reset'): number {
+  if (action === 'reset') return 1;
+  return clampZoom(action === 'in' ? zoom * ZOOM_STEP : zoom / ZOOM_STEP);
+}
 
 /** Props for one sandboxed page preview. */
 export interface PageFrameProps {
@@ -9,6 +24,10 @@ export interface PageFrameProps {
   frameTitle: string;
   /** Whether the Harness shows its dark theme; only pages that opted in follow it. */
   dark?: boolean;
+  /** The scale the page renders at; the tab owns it so the header can show it. */
+  zoom: number;
+  /** Receives the scale a zoom gesture asks for. */
+  onZoom: (zoom: number) => void;
   /** Receives the text the reader selects inside the page. */
   onSelectionText?: (text: string) => void;
 }
@@ -19,13 +38,15 @@ export interface PageFrameProps {
  * @param props the content and labels.
  * @returns the frame.
  */
-export function PageFrame({ content, title, frameTitle, dark = false, onSelectionText }: PageFrameProps) {
+export function PageFrame({ content, title, frameTitle, dark = false, zoom, onZoom, onSelectionText }: PageFrameProps) {
   const [url, setUrl] = useState<string | null>(null);
   const [navigated, setNavigated] = useState(false);
   const loads = useRef(0);
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const report = useRef(onSelectionText);
   report.current = onSelectionText;
+  const scale = useRef({ zoom, onZoom });
+  scale.current = { zoom, onZoom };
   const bridge = onSelectionText !== undefined;
 
   useEffect(() => {
@@ -40,6 +61,14 @@ export function PageFrame({ content, title, frameTitle, dark = false, onSelectio
     const onMessage = (event: MessageEvent) => {
       // After a self-navigation the frame holds a document without the injected policy, so it is no longer trusted to report.
       if (frameRef.current === null || loads.current > 1 || event.source !== frameRef.current.contentWindow) return;
+      const gesture = zoomFrom(event.data);
+      if (gesture !== undefined) {
+        const current = scale.current;
+        current.onZoom(gesture.type === 'wheel'
+          ? wheelZoom(current.zoom, gesture.deltaY, gesture.deltaMode)
+          : stepPageZoom(current.zoom, gesture.key));
+        return;
+      }
       const url = linkFrom(event.data);
       if (url !== undefined) {
         openPageLink(url);
@@ -65,6 +94,7 @@ export function PageFrame({ content, title, frameTitle, dark = false, onSelectio
       sandbox={PREVIEW_SANDBOX}
       referrerPolicy="no-referrer"
       src={url}
+      style={{ zoom }}
       onLoad={() => {
         loads.current += 1;
         // The policy blocks requests, but nothing in it can stop a page from

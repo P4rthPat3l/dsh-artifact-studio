@@ -1,6 +1,6 @@
-/** The smallest and largest scale the dock offers, matching the Harness ZoomControls. */
-const MIN_ZOOM = 0.25;
-const MAX_ZOOM = 4;
+/** The smallest and largest scale the plugin's zoom controls offer, matching the Harness ZoomControls. */
+export const MIN_ZOOM = 0.25;
+export const MAX_ZOOM = 4;
 
 /** A wheel notch reports about this many pixels, or three lines. */
 const NOTCH_PIXELS = 100;

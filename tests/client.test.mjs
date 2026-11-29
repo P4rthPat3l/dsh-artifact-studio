@@ -835,6 +835,66 @@ test('AC-100: a page link opens externally when the browser tab cannot take it, 
   }
 });
 
+test('AC-101: a page preview zooms with Ctrl wheel and the zoom keys', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_pagezoom0101';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'page', 'Zoom', 1), content: '<p>Zoom</p>' });
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    const frame = view.container.querySelector('iframe');
+    assert.match(await blobs.get(frame.getAttribute('src')).text(), /dshArtifactZoom/, 'the frame cannot report a zoom gesture');
+    assert.equal(frame.style.zoom, '1', 'the preview does not open at 100%');
+    const post = (data) => act(async () => {
+      window.dispatchEvent(new window.MessageEvent('message', { data, source: frame.contentWindow }));
+      await settle(20);
+    });
+    await post({ dshArtifactZoom: { type: 'wheel', deltaY: -100, deltaMode: 0 } });
+    assert.ok(Number(frame.style.zoom) > 1, 'a reported Ctrl wheel notch did not zoom in');
+    await post({ dshArtifactZoom: { type: 'key', key: 'reset' } });
+    assert.equal(frame.style.zoom, '1');
+    await post({ dshArtifactZoom: { type: 'key', key: 'in' } });
+    assert.equal(frame.style.zoom, '1.25');
+    await post({ dshArtifactZoom: { type: 'nonsense' } });
+    await post({ dshArtifactZoom: { type: 'wheel', deltaY: 'x', deltaMode: 0 } });
+    assert.equal(frame.style.zoom, '1.25', 'an unknown report changed the scale');
+  } finally { await view.unmount(); }
+});
+
+test('AC-102: the page zoom control shows the scale, steps it, and resets it', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_pagezoom0102';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'page', 'Zoom control', 1), content: '<p>Zoom</p>' });
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    const frame = view.container.querySelector('iframe');
+    const button = view.container.querySelector('[data-testid="artifact-page-zoom-button"]');
+    assert.ok(button, 'the page header has no zoom control');
+    assert.equal(button.textContent.trim(), '100%');
+    assert.equal(button.getAttribute('aria-label'), 'page.zoomLabel|percent=100');
+    await click(button);
+    await click([...view.container.querySelectorAll('[role="menuitem"]')].find(item => item.textContent === 'page.zoomIn'));
+    assert.equal(frame.style.zoom, '1.25');
+    assert.equal(button.textContent.trim(), '125%');
+    await act(async () => {
+      button.dispatchEvent(new window.KeyboardEvent('keydown', { key: '=', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle(20);
+    });
+    assert.equal(frame.style.zoom, '1.5625', 'Ctrl plus did not zoom the page');
+    await act(async () => {
+      button.dispatchEvent(new window.KeyboardEvent('keydown', { key: '0', ctrlKey: true, bubbles: true, cancelable: true }));
+      await settle(20);
+    });
+    assert.equal(frame.style.zoom, '1');
+    assert.equal(button.textContent.trim(), '100%');
+  } finally { await view.unmount(); }
+});
+
 test('AC-011: save refreshes the same tab', async () => {
   const host = fakeHost();
   host.state.artifacts.set('art_ws_page000003', { manifest: host.manifest('art_ws_page000003', 'page', 'Edit', 1), content: '<p>one</p>' });

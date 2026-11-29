@@ -9,7 +9,7 @@ export const PAGE_TOKEN_CSS = tokensToCss(DEFAULT_TOKENS);
 export const PREVIEW_SANDBOX = 'allow-scripts';
 
 /** Sandbox for the transient print copy. `print()` requires the modals flag. */
-export const PRINT_SANDBOX = 'allow-scripts allow-modals';
+const PRINT_SANDBOX = 'allow-scripts allow-modals';
 
 /** How long a print frame may live before it is removed regardless of events. */
 const PRINT_LIFETIME_MS = 30_000;
@@ -29,12 +29,25 @@ const LINK_BRIDGE =
  * of an edit request. The frame is opaque, so it posts the text; the page can
  * only ever fill a quote the user still reviews before sending.
  */
-export const SELECTION_BRIDGE =
+const SELECTION_BRIDGE =
   "<script>(function(){var t;document.addEventListener('selectionchange',function(){clearTimeout(t);" +
   "t=setTimeout(function(){var s=String(getSelection()||'');parent.postMessage({dshArtifactSelection:s.slice(0,4000)},'*')},150)})})()</script>";
 
 /** The longest selection a frame may report; the request cap is lower still. */
 const SELECTION_LIMIT = 4000;
+
+/**
+ * Reports the browser-zoom gestures a preview receives. The frame scrolls and
+ * takes the keys itself, so the panel never sees a Ctrl or Cmd wheel or key
+ * press; the frame cancels the browser action and posts the gesture instead.
+ */
+const ZOOM_BRIDGE =
+  "<script>(function(){function post(data){parent.postMessage({dshArtifactZoom:data},'*')}" +
+  "addEventListener('keydown',function(e){if(!e.ctrlKey&&!e.metaKey)return;var k=e.key;" +
+  "var action=k==='+'||k==='='?'in':k==='-'||k==='_'?'out':k==='0'?'reset':null;if(action===null)return;" +
+  "e.preventDefault();post({type:'key',key:action})},true);" +
+  "addEventListener('wheel',function(e){if(!e.ctrlKey&&!e.metaKey)return;e.preventDefault();" +
+  "post({type:'wheel',deltaY:e.deltaY,deltaMode:e.deltaMode})},{capture:true,passive:false})})()</script>";
 
 /**
  * Build the preview document for a page artifact.
@@ -46,7 +59,7 @@ const SELECTION_LIMIT = 4000;
  * @returns HTML with the network-blocking policy, the link report, and the tokens ahead of the content.
  */
 export function pageDocument(content: string, designCss: string, title: string, theme: PageTheme = 'auto', bridge = false): string {
-  return composePage(content, designCss, PAGE_CSP, title, LINK_BRIDGE + (bridge ? SELECTION_BRIDGE : ''), theme);
+  return composePage(content, designCss, PAGE_CSP, title, LINK_BRIDGE + ZOOM_BRIDGE + (bridge ? SELECTION_BRIDGE : ''), theme);
 }
 
 /**
@@ -58,6 +71,33 @@ export function selectionFrom(value: unknown): string | undefined {
   if (value === null || typeof value !== 'object') return undefined;
   const fields: Record<string, unknown> = { ...value };
   return typeof fields.dshArtifactSelection === 'string' ? fields.dshArtifactSelection.slice(0, SELECTION_LIMIT) : undefined;
+}
+
+/** A browser-zoom gesture one preview reported. */
+type PreviewZoom =
+  | { type: 'wheel'; deltaY: number; deltaMode: number }
+  | { type: 'key'; key: 'in' | 'out' | 'reset' };
+
+/**
+ * Read a zoom report from a preview frame. The page can post any shape, so a
+ * value outside these two gestures is ignored rather than trusted.
+ * @param value the message data.
+ * @returns the gesture, or undefined for any other message.
+ */
+export function zoomFrom(value: unknown): PreviewZoom | undefined {
+  if (value === null || typeof value !== 'object') return undefined;
+  const fields: Record<string, unknown> = { ...value };
+  const report = fields.dshArtifactZoom;
+  if (report === null || typeof report !== 'object') return undefined;
+  const gesture: Record<string, unknown> = { ...report };
+  if (gesture.type === 'wheel' && typeof gesture.deltaY === 'number' && Number.isFinite(gesture.deltaY)
+    && (gesture.deltaMode === 0 || gesture.deltaMode === 1 || gesture.deltaMode === 2)) {
+    return { type: 'wheel', deltaY: gesture.deltaY, deltaMode: gesture.deltaMode };
+  }
+  if (gesture.type === 'key' && (gesture.key === 'in' || gesture.key === 'out' || gesture.key === 'reset')) {
+    return { type: 'key', key: gesture.key };
+  }
+  return undefined;
 }
 
 /**

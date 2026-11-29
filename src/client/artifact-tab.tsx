@@ -25,6 +25,7 @@ import { DEFAULT_TOKENS, FORMATS_BY_TYPE, formatArtifactAddress, parseArtifactAd
 import type { ArtifactAddress, ArtifactPayload, ExportFormat, Manifest, TransferMode, VersionEntry } from '../contract.js';
 import { api, codeOf, download, errorKey } from './api.js';
 import type { CanvasSnapshot, DesignCanvasHandle, SelectedLayer } from './canvas/entry.js';
+import { MAX_ZOOM, MIN_ZOOM } from './canvas/zoom.js';
 import { DesignCanvasView } from './design-canvas-view.jsx';
 import { DesignInspector, layerGlyph, layerTypeLabel } from './design-inspector.jsx';
 import type { InspectorTab } from './design-inspector.jsx';
@@ -35,7 +36,7 @@ import { printDocument } from './frames.js';
 import type { InputActions, TabInfo, TabProps, Translator, UseTabInfo, WorkspaceItem } from './harness.js';
 import { HistoryPanel } from './history.jsx';
 import { announceListChange, announceVersion, notify, rememberTitle, useAnnouncedVersion } from './store.js';
-import { PageFrame, SourceEditor } from './page-view.jsx';
+import { PageFrame, SourceEditor, stepPageZoom } from './page-view.jsx';
 import { SheetView } from './sheet-view.jsx';
 import { buildDesignQuote, buildReference, plainRequest, quoteText } from './review.js';
 import type { Quote } from './review.js';
@@ -267,6 +268,7 @@ function ArtifactBody({ t, address, useTabInfo, onBack, workspaceName, workspace
   const id = address.id;
   const dark = useHarnessDark();
   const [mode, setMode] = useState<Mode>('view');
+  const [pageZoom, setPageZoom] = useState(1);
   const [editing, setEditing] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [inspectorOpen, setInspectorOpen] = useState(false);
@@ -282,7 +284,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [viewing, setViewing] = useState<ArtifactPayload | null>(null);
-  const [menu, setMenu] = useState<'export' | 'more' | 'version' | null>(null);
+  const [menu, setMenu] = useState<'export' | 'more' | 'version' | 'zoom' | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [transfer, setTransfer] = useState<TransferMode | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -666,6 +668,16 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
     if (entry === 'all') openHistory();
     else void selectVersion(Number(entry.slice(1)));
   };
+  const pageZoomEntries: MenuEntry[] = [
+    { id: 'in', label: t('page.zoomIn'), disabled: pageZoom >= MAX_ZOOM },
+    { id: 'out', label: t('page.zoomOut'), disabled: pageZoom <= MIN_ZOOM },
+    { type: 'separator', id: 'page-zoom-gap' },
+    { id: 'reset', label: t('page.zoomReset'), disabled: pageZoom === 1 },
+  ];
+  const runPageZoom = (entry: string) => {
+    setMenu(null);
+    if (entry === 'in' || entry === 'out' || entry === 'reset') setPageZoom(current => stepPageZoom(current, entry));
+  };
 
   const editWithAgent = (
     <Button
@@ -690,7 +702,20 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   );
 
   return (
-    <section className="art-root" data-dsh-artifact-studio="" data-artifact-id={id} aria-busy={busy} ref={rootRef}>
+    <section
+      className="art-root"
+      data-dsh-artifact-studio=""
+      data-artifact-id={id}
+      aria-busy={busy}
+      ref={rootRef}
+      onKeyDown={(event) => {
+        if (type !== 'page' || mode !== 'view' || !(event.ctrlKey || event.metaKey) || event.altKey) return;
+        const action = event.key === '+' || event.key === '=' ? 'in' : event.key === '-' || event.key === '_' ? 'out' : event.key === '0' ? 'reset' : null;
+        if (action === null) return;
+        event.preventDefault();
+        setPageZoom(current => stepPageZoom(current, action));
+      }}
+    >
       <header className="art-header art-editor-header">
         <div className="art-heading">
           {!back || onBack === undefined ? null : <IconButton label={t('action.back')} icon={<IconChevronLeftOutlineRegular size={16} />} onClick={() => guarded(onBack)} />}
@@ -738,6 +763,31 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               }}
             />
           )}
+          {type === 'page' && mode === 'view' ? (
+            <Menu
+              open={menu === 'zoom'}
+              onClose={() => setMenu(null)}
+              items={pageZoomEntries}
+              onSelect={runPageZoom}
+              align="end"
+              portal
+              autoFocus
+              anchor={
+                <Button
+                  size="sm"
+                  className="art-zoom-button"
+                  title={t('page.zoom')}
+                  aria-label={t('page.zoomLabel', { percent: Math.round(pageZoom * 100) })}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === 'zoom'}
+                  data-testid="artifact-page-zoom-button"
+                  onClick={() => setMenu(menu === 'zoom' ? null : 'zoom')}
+                >
+                  {Math.round(pageZoom * 100)}%<IconChevronDownOutlineRegular size={12} />
+                </Button>
+              }
+            />
+          ) : null}
           {type === 'design' && mode === 'edit' && !readOnly ? (
             <IconButton label={t('canvas.inspector')} icon={<IconSlidersTwoOutlineRegular size={16} />} pressed={inspectorOpen} onClick={() => { if (inspectorOpen) setInspectorOpen(false); else { setHistoryOpen(false); setInspectorOpen(true); } }} />
           ) : null}
@@ -842,7 +892,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
                     attempt={canvasAttempt}
                     fallback={<DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />}
                   />
-              : <PageFrame content={text} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} onSelectionText={reportSelection} />
+              : <PageFrame content={text} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} zoom={pageZoom} onZoom={setPageZoom} onSelectionText={reportSelection} />
           ) : showEditor ? (
             <SourceEditor value={text} readOnly={false} label={t('tab.source')} hint={type === 'design' ? t('tab.manualSaveDesign') : t('tab.manualSave')} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} />
           ) : (
