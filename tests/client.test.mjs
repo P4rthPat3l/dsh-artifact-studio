@@ -5,7 +5,6 @@ import path from 'node:path';
 import { createRequire } from 'node:module';
 import { fileURLToPath } from 'node:url';
 import { installDom, settle } from './dom.mjs';
-import { DEFAULT_TOKENS, COLOR_ROLES } from '../dist/contract.js';
 
 const require = createRequire(import.meta.url);
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -192,23 +191,11 @@ const DESIGN_INFO = {
 };
 const DESIGN_SOURCE = '<Frame w={320} p={24} bg="#ffffff"><Text size={24}>Quarterly</Text></Frame>';
 
-const TOKENS = {
-  schemaVersion: 1,
-  name: 'Default',
-  colors: { ...DEFAULT_TOKENS.colors, primary: '#1a4d8f', accent: '#d97706', surface: '#f8fafc', text: '#0f172a', muted: '#64748b' },
-  colorsDark: { ...DEFAULT_TOKENS.colorsDark, primary: '#86a8ff', accent: '#45c9a8', surface: '#15171b', text: '#e8e9ec', muted: '#a0a6b2' },
-  typography: { fontFamily: 'system-ui', displayFamily: 'Georgia, serif', monoFamily: 'monospace', scale: [12] },
-  spacing: { unit: 4, scale: [4] },
-  radius: { sm: 4, md: 8, lg: 12 },
-  notes: '',
-};
-
 /** A fake host route backed by an in-memory artifact set. */
 function fakeHost() {
   const calls = [];
   const state = {
     artifacts: new Map(),
-    designCss: ':root { --artifact-color-primary: #1a4d8f; }',
     failNext: null,
     previewHandler: null,
   };
@@ -248,7 +235,7 @@ function fakeHost() {
         case 'get': {
           if (item === undefined) return { ok: false, error: { code: 'artifact/not-found', message: 'gone', details: {} } };
           const version = payload.version ?? item.manifest.version;
-          return { ok: true, value: { manifest: { ...item.manifest, version }, content: version === item.manifest.version ? item.content : `version ${version}`, version, designCss: state.designCss, design: TOKENS, ...(item.designInfo === undefined ? {} : { designInfo: item.designInfo }) } };
+          return { ok: true, value: { manifest: { ...item.manifest, version }, content: version === item.manifest.version ? item.content : `version ${version}`, version, ...(item.designInfo === undefined ? {} : { designInfo: item.designInfo }) } };
         }
         case 'update': {
           if (payload.baseVersion !== item.manifest.version) {
@@ -296,24 +283,6 @@ function fakeHost() {
           return {
             ok: true,
             value: { mediaType: 'image/png', data: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB', width: 320, height: 120, info: item.designInfo ?? DESIGN_INFO },
-          };
-        case 'designSystems':
-          return { ok: true, value: { scope: payload.scope, revision: 0, defaultId: null, systems: [] } };
-        case 'rebase': {
-          if (payload.baseVersion !== item.manifest.version) return { ok: false, error: { code: 'artifact/stale-version', message: 'stale', details: {} } };
-          item.manifest = { ...item.manifest, version: item.manifest.version + 1 };
-          return { ok: true, value: { manifest: { ...item.manifest } } };
-        }
-        case 'setDesignDefault':
-        case 'saveDesignSystem':
-        case 'designSystem':
-          return {
-            ok: true,
-            value: {
-              tokens: TOKENS,
-              source: 'default',
-              css: state.designCss,
-            },
           };
         default:
           return { ok: false, error: { code: 'artifact/not-found', message: endpoint, details: {} } };
@@ -1134,31 +1103,6 @@ test('AC-089: creating from all projects targets the named project', async () =>
   } finally { await emptyView.unmount(); }
 });
 
-test('AC-090: the design system control is a palette and edits the scope in context', async () => {
-  const host = fakeHost();
-  const { ctx, records } = stubContext(host);
-  plugin.apply(ctx);
-  const view = await galleryView(records);
-  try {
-    const button = view.container.querySelector('[aria-label="gallery.design"]');
-    assert.ok(button, 'no design system control');
-    assert.ok(button.querySelector('svg'), 'the design system control has no icon');
-    await chooseScope(view, 'library');
-    await click(view.container.querySelector('[aria-label="gallery.design"]'));
-    assert.ok(view.container.querySelector('.art-design'), 'the design editor did not open');
-    assert.equal(findButton(view, 'design.saveWorkspaceNamed|name=Work A'), undefined, 'the library scope offered a project save');
-    assert.ok(findButton(view, 'design.saveLibrary'), 'the library scope lost the library save');
-    const libraryDesign = host.calls.filter((call) => call.endpoint === 'designSystem').slice(-1)[0];
-    assert.equal(libraryDesign.payload.workspaceId, undefined, 'the library design editor asked for a project');
-    await click(view.container.querySelector('[aria-label="panel"]'));
-    await chooseScope(view, 'ws:ws-a');
-    await click(view.container.querySelector('[aria-label="gallery.design"]'));
-    assert.ok(findButton(view, 'design.saveWorkspaceNamed|name=Work A'), 'the project scope did not name the save target');
-    const projectDesign = host.calls.filter((call) => call.endpoint === 'designSystem').slice(-1)[0];
-    assert.equal(projectDesign.payload.workspaceId, 'ws-a', 'the project design editor did not ask for the project');
-  } finally { await view.unmount(); }
-});
-
 test('AC-094: agent requests name the artifact workspace', async () => {
   const host = fakeHost();
   const ownId = 'art_ws_ref0940001';
@@ -1294,33 +1238,6 @@ test('AC-098: the right-panel page strings and controls are localized and named'
   } finally { await view.unmount(); }
 });
 
-test('DS-AC-008: semantic colors have localized form controls and a paired action preview', async () => {
-  const { EN, ZH } = await import('../src/client/locale.ts');
-  for (const role of COLOR_ROLES) {
-    assert.ok(EN['design.color.' + role], role + ' EN');
-    assert.ok(ZH['design.color.' + role], role + ' ZH');
-  }
-  const host = fakeHost();
-  const { ctx, records } = stubContext(host);
-  plugin.apply(ctx);
-  const view = await galleryView(records);
-  try {
-    await click(view.container.querySelector('[aria-label="gallery.design"]'));
-    for (const role of COLOR_ROLES) {
-      for (const set of ['design.colors', 'design.colorsDark']) {
-        const input = [...view.container.querySelectorAll('input[type="text"]')]
-          .find((item) => item.getAttribute('aria-label') === 'design.color.' + role + ' ' + set + ' CSS');
-        assert.ok(input, role + ' ' + set);
-        assert.ok(input.value, role + ' has no resolved value');
-      }
-    }
-    const preview = [...blobs.values()].map((blob) => blob.text());
-    const html = (await Promise.all(preview)).join('\n');
-    assert.match(html, /background: var\(--artifact-color-action\); color: var\(--artifact-color-action-text\)/);
-    assert.match(html, /background: var\(--artifact-color-raised\); color: var\(--artifact-color-success\)/);
-  } finally { await view.unmount(); }
-});
-
 test('AC-019: a stale UI save shows the conflict bar and keeps the draft', async () => {
   const host = fakeHost();
   host.state.artifacts.set('art_ws_conflict001', { manifest: host.manifest('art_ws_conflict001', 'page', 'Race', 1), content: '<p>a</p>' });
@@ -1393,9 +1310,7 @@ test('AC-023: locale dictionaries cover every used key', async () => {
     'export.html', 'export.md', 'export.docx', 'export.png', 'export.svg', 'export.fig', 'export.csv', 'export.xlsx',
     'create.untitledDesign', 'create.untitledSheet', 'tab.manualSaveDesign',
     'prompt.sheet', 'prompt.sheetText', 'gallery.newSheet',
-    'design.source.workspace', 'design.source.library', 'design.source.default',
     'design.color.primary', 'design.color.accent', 'design.color.surface', 'design.color.text', 'design.color.muted',
-    'design.radius.sm', 'design.radius.md', 'design.radius.lg',
     'format.heading', 'format.bold', 'format.italic', 'format.bulletList', 'format.orderedList', 'format.codeBlock',
     'prompt.dashboard', 'prompt.dashboardText', 'prompt.explainer', 'prompt.explainerText', 'prompt.report', 'prompt.reportText', 'prompt.brief', 'prompt.briefText', 'prompt.sheet', 'prompt.sheetText',
     'agent.reference', 'agent.referenceOld', 'agent.referenceProject', 'agent.referenceOldProject', 'agent.added', 'agent.addedTruncated', 'agent.insertFailed', 'agent.copied',
@@ -2612,8 +2527,6 @@ test('FEAT-007 AC-059: the type is called Mockup in both languages', async () =>
   assert.equal(ZH['gallery.newDesign'], '新建原型');
   assert.equal(EN['create.untitledDesign'], 'Untitled mockup');
   assert.equal(ZH['create.untitledDesign'], '未命名原型');
-  assert.equal(EN['gallery.design'], 'Design system', 'the token editor was renamed');
-  assert.equal(ZH['design.title'], '设计系统');
 });
 
 test('FEAT-007 AC-060: Gallery covers fetch only for visible mockups', async () => {

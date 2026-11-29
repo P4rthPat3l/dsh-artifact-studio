@@ -21,8 +21,8 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
-import { FORMATS_BY_TYPE, formatArtifactAddress, parseArtifactAddress } from '../contract.js';
-import type { ArtifactAddress, ArtifactPayload, DesignSelection, ExportFormat, Manifest, TransferMode, VersionEntry } from '../contract.js';
+import { DEFAULT_TOKENS, FORMATS_BY_TYPE, formatArtifactAddress, parseArtifactAddress } from '../contract.js';
+import type { ArtifactAddress, ArtifactPayload, ExportFormat, Manifest, TransferMode, VersionEntry } from '../contract.js';
 import { api, codeOf, download, errorKey } from './api.js';
 import type { CanvasSnapshot, DesignCanvasHandle, SelectedLayer } from './canvas/entry.js';
 import { DesignCanvasView } from './design-canvas-view.jsx';
@@ -39,7 +39,6 @@ import { PageFrame, SourceEditor } from './page-view.jsx';
 import { SheetView } from './sheet-view.jsx';
 import { buildDesignQuote, buildReference, plainRequest, quoteText } from './review.js';
 import type { Quote } from './review.js';
-import { RebaseDialog } from './rebase-dialog.jsx';
 import { TransferDialog } from './transfer-dialog.jsx';
 import { useHarnessDark } from './theme.js';
 import { canOpenInWorkspace, openInWorkspace } from './workspace.js';
@@ -285,7 +284,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   const [viewing, setViewing] = useState<ArtifactPayload | null>(null);
   const [menu, setMenu] = useState<'export' | 'more' | 'version' | null>(null);
   const [renaming, setRenaming] = useState(false);
-  const [rebasing, setRebasing] = useState(false);
   const [transfer, setTransfer] = useState<TransferMode | null>(null);
   const [renameText, setRenameText] = useState('');
   const [leave, setLeave] = useState<{ run: LeaveAction } | null>(null);
@@ -489,21 +487,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
     finally { setBusy(false); }
   };
 
-  const rebase = async (selection: DesignSelection) => {
-    if (viewing !== null || conflict || busy) return;
-    setBusy(true);
-    try {
-      if (!await model.save()) throw new Error(t('error.stale'));
-      const current = model.getSnapshot();
-      if (current.draft !== null || current.conflict || current.payload === null) throw new Error(t('error.stale'));
-      const result = await api.rebase(where, id, current.payload.version, selection);
-      announceVersion(id, result.manifest.version); announceListChange();
-      resetView();
-      await model.load();
-      notify(t('generation.done'));
-    } finally { setBusy(false); }
-  };
-
   const rename = async () => {
     if (renameText.trim() === '' || saving) return;
     if (await model.save(renameText.trim())) setRenaming(false);
@@ -610,7 +593,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   );
 
   const type = payload.manifest.type;
-  const selectedPayload = viewing ?? payload;
   const text = viewing?.content ?? draft ?? payload.content;
   const readOnly = viewing !== null;
   const version = viewing?.version ?? payload.version;
@@ -657,7 +639,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   ];
   const moreEntries: MenuEntry[] = [
     ...(overlay ? [...exportEntries, { type: 'separator' as const, id: 'more-gap' }] : []),
-    ...(type === 'design' || type === 'sheet' || readOnly ? [] : [{ id: 'rebase', label: t('generation.rebase'), disabled: busy || saving || conflict }]),
     { id: 'rename', label: t('tab.rename') },
     ...transferEntries,
     { id: 'reload', label: t('tab.reload') },
@@ -667,7 +648,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   const runMore = (entry: string) => {
     setMenu(null);
     if (entry === 'rename') { setRenameText(payload.manifest.title); setRenaming(true); }
-    else if (entry === 'rebase') setRebasing(true);
     else if (entry === 'copy' || entry === 'move') guarded(() => setTransfer(entry));
     else if (entry === 'reload') guarded(reload);
     else if (entry === 'delete') setDeleting(true);
@@ -734,7 +714,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               />
               <span className="art-meta-dot" aria-hidden="true">·</span>
               <span className="art-save-status" data-tone={tone} aria-live="polite">{status}</span>
-              {type === 'design' || type === 'sheet' ? null : <span className="art-generation" title={selectedPayload.generation?.system ? t('design.revision', { name: selectedPayload.generation.system.name, revision: selectedPayload.generation.system.revision }) : undefined}> · {t('generation.pinned')}</span>}
             </div>
           </div>
         </div>
@@ -792,7 +771,6 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
           ) : null}
         </div>
       </header>
-      {rebasing ? <RebaseDialog t={t} where={where} onClose={() => setRebasing(false)} onApply={rebase} /> : null}
       {transfer === null ? null : <TransferDialog t={t} mode={transfer} where={where} id={id} title={payload.manifest.title} targets={transferTargets} onClose={() => setTransfer(null)} onDone={transferred} />}
       {renaming ? <form className="art-inline-form" onSubmit={event => { event.preventDefault(); void rename(); }}>
         <Input aria-label={t('tab.rename')} value={renameText} maxLength={120} autoFocus onChange={event => setRenameText(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setRenaming(false); }} />
@@ -843,9 +821,9 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
             />
           ) : null}
           {type === 'sheet' ? (
-            <SheetView content={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={selectedPayload.design} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} onAskAgent={(quote) => void askAgent({ text: quote, truncated: false })} onNotify={notify} />
+            <SheetView content={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={DEFAULT_TOKENS} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} onAskAgent={(quote) => void askAgent({ text: quote, truncated: false })} onNotify={notify} />
           ) : type === 'doc' ? (
-            <DocView markdown={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={selectedPayload.design} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} selectionAction={selection === null ? null : <Button size="sm" variant="primary" icon={<IconSparkleRegular size={14} />} onMouseDown={event => event.preventDefault()} onClick={() => void askAgent(selection)}>{t('agent.ask')}</Button>} />
+            <DocView markdown={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={DEFAULT_TOKENS} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} selectionAction={selection === null ? null : <Button size="sm" variant="primary" icon={<IconSparkleRegular size={14} />} onMouseDown={event => event.preventDefault()} onClick={() => void askAgent(selection)}>{t('agent.ask')}</Button>} />
           ) : mode !== 'source' ? (
             type === 'design'
               ? readOnly
@@ -864,7 +842,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
                     attempt={canvasAttempt}
                     fallback={<DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />}
                   />
-              : <PageFrame content={text} designCss={selectedPayload.designCss} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} onSelectionText={reportSelection} />
+              : <PageFrame content={text} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} onSelectionText={reportSelection} />
           ) : showEditor ? (
             <SourceEditor value={text} readOnly={false} label={t('tab.source')} hint={type === 'design' ? t('tab.manualSaveDesign') : t('tab.manualSave')} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} />
           ) : (
@@ -899,7 +877,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
           >
             {historyOpen ? <HistoryPanel t={t} versions={versions} failed={historyFailed} current={payload.version} selected={viewing?.version ?? payload.version} onSelect={version => void selectVersion(version)} /> : (
               <div className="art-inspector" role="tabpanel" id={'art-inspector-' + id + '-' + inspectorTab + '-panel'} aria-labelledby={'art-inspector-' + id + '-' + inspectorTab}>
-                <DesignInspector t={t} handle={canvasHandle} snapshot={canvasSnapshot} tab={inspectorTab} palette={dark ? selectedPayload.design.colorsDark : selectedPayload.design.colors} />
+                <DesignInspector t={t} handle={canvasHandle} snapshot={canvasSnapshot} tab={inspectorTab} palette={dark ? DEFAULT_TOKENS.colorsDark : DEFAULT_TOKENS.colors} />
               </div>
             )}
           </DrawerShell>

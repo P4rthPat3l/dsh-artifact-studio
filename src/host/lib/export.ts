@@ -454,7 +454,7 @@ td { padding: 4px 8px; border: .5px solid color-mix(in srgb, var(--artifact-colo
  * @param manifest the artifact manifest.
  * @param content the artifact content.
  * @param format the requested format.
- * @param design the resolved design system.
+ * @param design the built-in tokens and their CSS.
  * @param now the clock value.
  * @param designs the design renderer, needed for a design's derived formats.
  * @param sheet the sheet a CSV exports; the first sheet when omitted.

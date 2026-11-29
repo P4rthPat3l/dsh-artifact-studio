@@ -4,9 +4,6 @@ import { DEFAULT_TOKENS, isDesignInfo, scopeOfId, tokensToCss } from '../../cont
 import { PAGE_CSP, composePage } from '../../render.js';
 import type {
   ArtifactPayload,
-  DesignSelection,
-  DesignSaveOptions,
-  DesignCatalog,
   ArtifactType,
   DesignInfo,
   ExportFormat,
@@ -14,7 +11,6 @@ import type {
   ListResult,
   Manifest,
   PreviewResult,
-  ResolvedDesignSystem,
   Scope,
   TransferMode,
   VersionEntry,
@@ -22,7 +18,6 @@ import type {
 } from '../../contract.js';
 import { DESIGN_RENDER_VERSION, DesignRenderer, PREVIEW_MAX_SIDE } from './design-render.js';
 import type { ImportedFig, RenderedPreview } from './design-render.js';
-import { resolveSystem, saveSystem, listSystems, setSystemDefault } from './design-catalog.js';
 import { generationHash, generationSummary } from './generation.js';
 import type { Generation } from './generation.js';
 import { declaredKit, getKit } from '../../kit.js';
@@ -37,7 +32,7 @@ import { assertPlainFile, libraryRoot, requireWorkspace, workspaceRoot, workspac
 import type { RootConfig, ScopeRoot } from './paths.js';
 import { ArtifactStore, applyEdits, hashOf } from './store.js';
 import { parseSheetWorkbook, serializeSheetWorkbook } from '../../sheet/index.js';
-import type { ListInput, ReadResult, TextEdit } from './store.js';
+import type { ListInput, TextEdit } from './store.js';
 import type { WorkspaceRegistry } from './types.js';
 
 /** The caller's scope context: an optional workspace and an optional explicit scope. */
@@ -72,8 +67,11 @@ function canonicalSheet(content: string): string {
 /** The largest .fig file an import reads, in bytes. */
 const FIG_IMPORT_MAX_BYTES = 128 * 1024 * 1024;
 
+/** The tokens every page, document, print copy, and export is styled from. */
+const BUILT_IN = { tokens: DEFAULT_TOKENS, css: tokensToCss(DEFAULT_TOKENS) };
+
 /**
- * One facade over the store, the scope roots, the design system, the design
+ * One facade over the store, the scope roots, the design
  * renderer, and export. The route and the tools both call it, so both scopes
  * share every rule.
  */
@@ -145,36 +143,6 @@ export class ArtifactService {
   }
 
   /**
-   * Resolve the design system for a target.
-   * @param target the caller's context.
-   * @returns tokens, source, and CSS.
-   */
-  async designSystem(target: Target, selection: DesignSelection = {}): Promise<ResolvedDesignSystem> {
-    return resolveSystem(await this.optionalWorkspaceRoot(target), await libraryRoot(this.config), selection);
-  }
-
-  async listDesignSystems(target: Target): Promise<DesignCatalog> {
-    return listSystems(await this.root(target));
-  }
-
-  async setDesignDefault(target: Target, systemId: string | null, expectedRevision: number): Promise<ResolvedDesignSystem> {
-    await setSystemDefault(await this.root(target), systemId, expectedRevision);
-    return this.designSystem(target);
-  }
-
-  /**
-   * Save tokens at one scope.
-   * @param target the caller's context; `scope` picks where the tokens go.
-   * @param tokens partial or full tokens.
-   * @returns the saved tokens and scope.
-   */
-  async saveDesignSystem(target: Target, tokens: unknown, options: DesignSaveOptions): Promise<ResolvedDesignSystem & { scope: Scope }> {
-    const root = await this.root(target);
-    const base = options.createNew ? (await this.designSystem(target)).tokens : DEFAULT_TOKENS;
-    return { ...await saveSystem(root, base, tokens, options), scope: root.scope };
-  }
-
-  /**
    * The guides in force for a target. Reading never creates a workspace store.
    * @param target the caller's context.
    * @returns the workspace and library guides.
@@ -238,7 +206,7 @@ export class ArtifactService {
    * @param recipeId the recipe, when the caller chose one.
    * @returns the brief and the recipe it used.
    */
-  async brief(target: Target, type: ArtifactType, recipeId?: string, selection: DesignSelection = {}): Promise<{ brief: string; recipe?: ResolvedRecipe; system?: ResolvedDesignSystem['system'] }> {
+  async brief(target: Target, type: ArtifactType, recipeId?: string): Promise<{ brief: string; recipe?: ResolvedRecipe }> {
     const layers = await this.guides(target);
     if (type === 'sheet') {
       if (recipeId !== undefined) {
@@ -250,52 +218,18 @@ export class ArtifactService {
     if (recipeId !== undefined && (recipe === undefined || !recipe.types.includes(type))) {
       throw new ArtifactError('artifact/unknown-recipe', 'No compatible recipe for this artifact type.', { recipe: recipeId, type });
     }
-    const design = await this.designSystem(target, selection);
     const root = target.scope === 'library' ? await libraryRoot(this.config) : await this.optionalWorkspaceRoot(target);
     const siblings = recipe === undefined || root === undefined
       ? []
       : (await this.store.list(root, { type, recipe: recipe.id, limit: 3 })).items;
-    const brief = composeBrief({ type, recipe, layers, tokens: design.tokens, tokenSource: design.source, siblings });
-    return { brief, recipe, system: design.system };
+    return { brief: composeBrief({ type, recipe, layers, tokens: DEFAULT_TOKENS, siblings }), recipe };
   }
 
-  private async freeze(target: Target, type: ArtifactType, content: string, recipeId?: string, selection: DesignSelection = {}): Promise<Generation> {
-    const design = await this.designSystem(target, selection);
+  private async freeze(target: Target, type: ArtifactType, content: string, recipeId?: string): Promise<Generation> {
     const recipe = recipeId === undefined ? null : await this.recipe(target, recipeId, type);
     const kit = type === 'page' ? declaredKit(content) ?? null : null;
     if (kit !== null && !getKit(kit)) throw new ArtifactError('artifact/unsupported-kit', 'The selected kit release is not installed.');
-    return { schemaVersion: 1, tokens: design.tokens, system: design.system ?? null, tokenSource: design.source,
-      recipe, kit, conventionsHash: generationHash(JSON.stringify(await this.guides(target))) };
-  }
-
-  private versionDesign(result: ReadResult): ResolvedDesignSystem {
-    if (result.manifest.type === 'sheet' || result.manifest.type === 'design') {
-      return { tokens: DEFAULT_TOKENS, css: tokensToCss(DEFAULT_TOKENS), source: 'default' };
-    }
-    const generation = result.generation;
-    if (!generation) throw new ArtifactError('artifact/corrupt', 'The saved version has no generation snapshot.');
-    if (generation.kit !== null && !getKit(generation.kit)) throw new ArtifactError('artifact/unsupported-kit', 'The saved kit release is not installed.');
-    return { tokens: generation.tokens, css: tokensToCss(generation.tokens), source: generation.tokenSource,
-      ...(generation.system ? { system: generation.system } : {}) };
-  }
-
-  async rebase(target: Target, id: string, input: { baseVersion: number; source: VersionSource; recipe?: string; design?: DesignSelection }): Promise<Manifest> {
-    const root = await this.root(target, id);
-    const current = await this.store.read(root, id);
-    if (current.manifest.type === 'design') throw new ArtifactError('artifact/unsupported-type', 'Mockup source must be restyled explicitly.');
-    if (current.manifest.type === 'sheet') throw new ArtifactError('artifact/unsupported-type', 'A sheet has no design or recipe to rebase.', { type: current.manifest.type });
-    if (!current.generation) throw new ArtifactError('artifact/corrupt', 'The saved version has no generation snapshot.');
-    const scoped = { ...target, scope: root.scope };
-    const generation = { ...current.generation };
-    if (input.design !== undefined || input.recipe === undefined) {
-      const design = await this.designSystem(scoped, input.design);
-      generation.tokens = design.tokens;
-      generation.system = design.system ?? null;
-      generation.tokenSource = design.source;
-    }
-    if (input.recipe !== undefined) generation.recipe = await this.recipe(scoped, input.recipe, current.manifest.type);
-    generation.conventionsHash = generationHash(JSON.stringify(await this.guides(scoped)));
-    return this.store.update(root, id, { baseVersion: input.baseVersion, recipe: input.recipe, generation, source: { ...input.source, action: 'rebase' } });
+    return { schemaVersion: 2, recipe, kit, conventionsHash: generationHash(JSON.stringify(await this.guides(target))) };
   }
 
   /**
@@ -307,7 +241,7 @@ export class ArtifactService {
    */
   async create(
     target: Target,
-    input: { type: ArtifactType; title: string; content: string; source: VersionSource; recipe?: string; design?: DesignSelection },
+    input: { type: ArtifactType; title: string; content: string; source: VersionSource; recipe?: string },
   ): Promise<Manifest> {
     if (input.type === 'sheet' && input.recipe !== undefined) {
       throw new ArtifactError('artifact/bad-request', 'Sheets do not use recipes.', { recipe: input.recipe, type: input.type });
@@ -318,7 +252,7 @@ export class ArtifactService {
     const info = input.type === 'design' ? await this.designs.inspect(content) : undefined;
     const generation = input.type === 'design' || input.type === 'sheet'
       ? undefined
-      : await this.freeze({ ...target, scope: root.scope }, input.type, content, input.recipe, input.design);
+      : await this.freeze({ ...target, scope: root.scope }, input.type, content, input.recipe);
     const manifest = await this.store.create(root, { ...input, content, generation });
     if (info !== undefined) await this.writeInfo(root, manifest.id, content, info);
     return manifest;
@@ -335,12 +269,9 @@ export class ArtifactService {
   async read(target: Target, id: string, version?: number): Promise<ArtifactPayload> {
     const root = await this.root(target, id);
     const result = await this.store.read(root, id, version);
-    const design = this.versionDesign(result);
     const payload: ArtifactPayload = {
       manifest: result.manifest, content: result.content, version: result.version,
       ...(result.generation ? { generation: generationSummary(result.generation) } : {}),
-      designCss: design.css,
-      design: design.tokens,
     };
     if (result.manifest.type === 'design') {
       const info = await this.infoFor(root, id, result.content);
@@ -510,7 +441,6 @@ export class ArtifactService {
     if (manifest.type === 'design') {
       throw new ArtifactError('artifact/unsupported-format', 'A design cannot be printed.', { type: manifest.type });
     }
-    const design = this.versionDesign(result);
     if (manifest.type === 'sheet') {
       let workbook;
       try {
@@ -518,11 +448,11 @@ export class ArtifactService {
       } catch {
         throw new ArtifactError('artifact/corrupt', 'The saved sheet content cannot be read.', { id: manifest.id });
       }
-      return { html: sheetToPrintableHtml(workbook, design.css, manifest.title) };
+      return { html: sheetToPrintableHtml(workbook, BUILT_IN.css, manifest.title) };
     }
     return { html: manifest.type === 'page'
-      ? composePage(content, design.css, PAGE_CSP, manifest.title)
-      : docToHtml(manifest.title, content, design.css, true) };
+      ? composePage(content, BUILT_IN.css, PAGE_CSP, manifest.title)
+      : docToHtml(manifest.title, content, BUILT_IN.css, true) };
   }
 
   /**
@@ -540,8 +470,7 @@ export class ArtifactService {
     const root = await this.root(target, id);
     const result = await this.store.read(root, id, version);
     const { manifest, content, version: readVersion } = result;
-    const design = this.versionDesign(result);
-    return writeExport(root, { ...manifest, version: readVersion }, content, format, design, this.now(), this.designs, sheet, layerPath);
+    return writeExport(root, { ...manifest, version: readVersion }, content, format, BUILT_IN, this.now(), this.designs, sheet, layerPath);
   }
 
   /**

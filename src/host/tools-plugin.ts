@@ -23,7 +23,7 @@ export interface ToolsHostContext {
 }
 
 /**
- * Register the artifact and design-system tools. The route is a separate
+ * Register the artifact tools. The route is a separate
  * plugin, so the panel keeps working in a composition without these tools.
  * @param ctx the plugin context.
  */

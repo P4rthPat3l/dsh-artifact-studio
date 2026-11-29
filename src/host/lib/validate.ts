@@ -1,5 +1,5 @@
 import { ARTIFACT_TYPES, EXPORT_FORMATS, SCOPES, TRANSFER_MODES } from '../../contract.js';
-import type { ArtifactType, ExportFormat, Scope, DesignSelection, DesignSaveOptions, TransferMode } from '../../contract.js';
+import type { ArtifactType, ExportFormat, Scope, TransferMode } from '../../contract.js';
 import { ArtifactError } from './errors.js';
 import type { TextEdit } from './store.js';
 
@@ -142,19 +142,4 @@ export function optionalEdits(fields: Fields): TextEdit[] | undefined {
   });
 }
 
-function optionalBoolean(fields: Fields, key: string): boolean | undefined {
-  const value = fields[key];
-  if (value === undefined) return undefined;
-  if (typeof value !== 'boolean') throw new ArtifactError('artifact/bad-request', key + ' must be a boolean.');
-  return value;
-}
-export function designSelection(fields: Fields): DesignSelection | undefined {
-  const systemId = optionalString(fields, 'systemId');
-  const systemScope = optionalEnum(fields, 'systemScope', SCOPES, 'artifact/unknown-scope');
-  const revision = optionalInteger(fields, 'systemRevision');
-  return systemId === undefined && systemScope === undefined && revision === undefined ? undefined : { systemId, systemScope, revision };
-}
-export function designSaveOptions(fields: Fields): DesignSaveOptions {
-  return { systemId: optionalString(fields, 'systemId'), expectedRevision: requiredInteger(fields, 'expectedRevision'),
-    createNew: optionalBoolean(fields, 'createNew'), makeDefault: optionalBoolean(fields, 'makeDefault') };
-}
+

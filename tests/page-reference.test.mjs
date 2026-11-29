@@ -12,7 +12,7 @@ const reference = new URL('../examples/page-design-system.html', import.meta.url
 test('DS-AC-005: recipe-free page brief supplies styling and bounded verification without other format manuals', async () => {
   const content = composeBrief({ type: 'page', recipe: undefined,
     layers: { workspace: { schemaVersion: 1, instructions: '', recipes: [] }, library: { schemaVersion: 1, instructions: '', recipes: [] } },
-    tokens: DEFAULT_TOKENS, tokenSource: 'default', siblings: [] });
+    tokens: DEFAULT_TOKENS, siblings: [] });
   for (const phrase of ['Inspect the project', 'one dataset', 'Never turn missing values into zero',
     '380 and 700', 'both themes', 'keyboard focus', 'remain unverified', 'one confirmation pass',
     'localStorage', 'one update', 'no unpublished page-preview tool',

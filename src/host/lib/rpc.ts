@@ -3,8 +3,6 @@ import type { ArtifactService, Target } from './service.js';
 import type { EndpointHandler, EndpointResult } from './types.js';
 import {
   fieldsOf,
-  designSelection,
-  designSaveOptions,
   optionalEdits,
   optionalInteger,
   optionalScope,
@@ -30,12 +28,7 @@ const ENDPOINTS = [
   'restore',
   'export',
   'printable',
-  'designSystem',
-  'saveDesignSystem',
   'preview',
-  'designSystems',
-  'setDesignDefault',
-  'rebase',
 ] as const;
 
 type Endpoint = (typeof ENDPOINTS)[number];
@@ -83,7 +76,6 @@ async function dispatch(service: ArtifactService, endpoint: Endpoint, fields: Fi
           title: requiredString(fields, 'title'),
           content: optionalString(fields, 'content') ?? '',
           recipe: optionalString(fields, 'recipe'),
-          design: designSelection(fields),
           source: { ...user, action: 'create' },
         }),
       };
@@ -123,18 +115,6 @@ async function dispatch(service: ArtifactService, endpoint: Endpoint, fields: Fi
       return service.export(target, requiredString(fields, 'id'), requiredFormat(fields), optionalInteger(fields, 'version'));
     case 'printable':
       return service.printable(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
-    case 'designSystem':
-      return service.designSystem(target, designSelection(fields));
-    case 'saveDesignSystem':
-      return service.saveDesignSystem(target, fields.tokens, designSaveOptions(fields));
-    case 'designSystems':
-      return service.listDesignSystems(target);
-    case 'setDesignDefault':
-      return service.setDesignDefault(target, fields.systemId === null ? null : requiredString(fields, 'systemId'), requiredInteger(fields, 'expectedRevision'));
-    case 'rebase':
-      return { manifest: await service.rebase(target, requiredString(fields, 'id'), {
-        baseVersion: requiredInteger(fields, 'baseVersion'), design: designSelection(fields), recipe: optionalString(fields, 'recipe'), source: { ...user, action: 'rebase' },
-      }) };
     case 'preview':
       return service.preview(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
     default: {

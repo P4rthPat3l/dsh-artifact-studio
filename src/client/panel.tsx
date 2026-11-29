@@ -12,7 +12,7 @@ import { consumeWorkspaceRequest, useWorkspaceRequest } from './workspace.js';
 /** Remembers the full page's scope: every project, one project, or the library. */
 const SCOPE_KEY = 'dsh-artifact-studio.panel.scope';
 
-/** Remembers the last concrete project, for creation and the design system. */
+/** Remembers the last concrete project, for creation. */
 const WORKSPACE_KEY = 'dsh-artifact-studio.panel.workspace';
 
 /**

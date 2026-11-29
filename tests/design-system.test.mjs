@@ -1,27 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import fs from 'node:fs/promises';
-import os from 'node:os';
-import path from 'node:path';
 import { COLOR_ROLES, DEFAULT_TOKENS, tokensToCss, tokenVariables } from '../dist/contract.js';
-import { mergeTokens } from '../dist/host/lib/design-system.js';
-import { resolveSystem, saveSystem, listSystems } from '../dist/host/lib/design-catalog.js';
 
-const originalRoles = ['primary', 'accent', 'surface', 'text', 'muted'];
-const addedRoles = COLOR_ROLES.filter((role) => !originalRoles.includes(role));
 const cssName = (role) => '--artifact-color-' + role.replace(/[A-Z]/g, (letter) => '-' + letter.toLowerCase());
 
-async function withScopes(run) {
-  const root = await fs.mkdtemp(path.join(os.tmpdir(), 'artifact-tokens-'));
-  const library = { scope: 'library', root: path.join(root, 'library') };
-  const workspace = { scope: 'workspace', root: path.join(root, 'workspace'), workspaceId: 'test' };
-  await fs.mkdir(library.root);
-  await fs.mkdir(workspace.root);
-  try { await run({ library, workspace }); }
-  finally { await fs.rm(root, { recursive: true, force: true }); }
-}
-
-test('DS-AC-001: semantic colors survive both CSS emitters and scoped save/read', async () => {
+test('DS-AC-001: semantic colors survive both CSS emitters', () => {
   assert.equal(COLOR_ROLES.length, 15);
   const css = tokensToCss(DEFAULT_TOKENS);
   assert.doesNotMatch(css, /undefined/);
@@ -33,45 +16,6 @@ test('DS-AC-001: semantic colors survive both CSS emitters and scoped save/read'
       assert.ok(css.includes(cssName(role) + ': ' + colors[role] + ';'));
     }
   }
-  await withScopes(async ({ library, workspace }) => {
-    const colors = Object.fromEntries(addedRoles.map((role) => [role, '#123456']));
-    const colorsDark = Object.fromEntries(addedRoles.map((role) => [role, '#abcdef']));
-    await saveSystem(workspace, DEFAULT_TOKENS, { colors, colorsDark }, { createNew: true, expectedRevision: 0, makeDefault: true });
-    const read = await resolveSystem(workspace, library);
-    assert.equal(read.source, 'workspace');
-    for (const role of addedRoles) {
-      assert.equal(read.tokens.colors[role], '#123456');
-      assert.equal(read.tokens.colorsDark[role], '#abcdef');
-    }
-  });
-});
-
-test('DS-AC-002: old singleton files do not take part in catalog selection', async () => {
-  await withScopes(async ({ library, workspace }) => {
-    const file = path.join(library.root, 'design-system.json');
-    const bytes = JSON.stringify({ name: 'Old brand' });
-    await fs.writeFile(file, bytes);
-    assert.equal((await resolveSystem(workspace, library)).source, 'default');
-    assert.equal(await fs.readFile(file, 'utf8'), bytes);
-  });
-});
-
-test('DS-AC-003: new roles reject unsafe CSS atomically and partial updates preserve explicit roles', async () => {
-  const base = mergeTokens(DEFAULT_TOKENS, { colors: { action: '#112233', background: '#ffffff' } });
-  assert.equal(mergeTokens(base, { colors: { primary: '#223344' } }).colors.action, '#112233');
-  await withScopes(async ({ workspace }) => {
-    const saved = await saveSystem(workspace, DEFAULT_TOKENS, base, { createNew: true, expectedRevision: 0 });
-    const file = path.join(workspace.root, 'design-systems', saved.system.id, '1.json');
-    const bytes = await fs.readFile(file, 'utf8');
-    for (const set of ['colors', 'colorsDark']) {
-      for (const role of addedRoles) {
-        await assert.rejects(saveSystem(workspace, DEFAULT_TOKENS, { [set]: { [role]: 'red;}</style>' } }, { systemId: saved.system.id, expectedRevision: 1 }),
-          (error) => error.code === 'artifact/invalid-tokens');
-        assert.equal(await fs.readFile(file, 'utf8'), bytes);
-        assert.equal((await listSystems(workspace)).revision, 1);
-      }
-    }
-  });
 });
 
 function luminance(hex) {

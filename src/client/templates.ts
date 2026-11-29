@@ -1,6 +1,6 @@
 import type { ArtifactType } from '../contract.js';
 
-/** Starter content for a page made from the panel; it uses the design tokens so a token change shows at once. */
+/** Starter content for a page made from the panel; it uses the built-in tokens. */
 const PAGE = `<!doctype html>
 <html lang="en">
 <head>

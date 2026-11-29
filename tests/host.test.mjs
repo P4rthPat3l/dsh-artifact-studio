@@ -14,7 +14,6 @@ import { apply as applySkill } from '../dist/host/skill-plugin.js';
 import { apply as applyTools } from '../dist/host/tools-plugin.js';
 import { parseArtifactAddress, formatArtifactAddress, tokensToCss, DEFAULT_TOKENS } from '../dist/contract.js';
 import { composePage, PAGE_CSP } from '../dist/render.js';
-import { mergeTokens } from '../dist/host/lib/design-system.js';
 import { parseSheetWorkbook, serializeSheetWorkbook } from '../dist/sheet/index.js';
 import { unzipSync, strFromU8 } from 'fflate';
 
@@ -294,21 +293,16 @@ test('AC-014: traversal and symlink escapes are refused', async () => {
   assert.equal(await fs.readFile(path.join(outside, 'secret.md'), 'utf8'), 'secret');
 });
 
-test('AC-017: design tokens reach the page', async () => {
+test('AC-017: the built-in token CSS reaches the page', async () => {
   const svc = service();
   const page = await svc.create(A, { type: 'page', title: 'Tokens', content: PAGE, source: agent });
-  const before = await svc.read(A, page.id);
-  assert.equal(before.design.colors.primary, DEFAULT_TOKENS.colors.primary);
-  const saved = await svc.saveDesignSystem(A, { colors: { primary: '#ff0055' } }, {createNew:true,expectedRevision:0,makeDefault:true});
-  const after = await svc.read(A, page.id);
-  assert.equal(after.design.colors.primary, before.design.colors.primary);
-  const next = await svc.create(A, { type: 'page', title: 'New tokens', content: PAGE, source: agent });
-  assert.match((await svc.read(A, next.id)).designCss, /--artifact-color-primary: #ff0055;/);
-  await rejects(
-    svc.saveDesignSystem({ ...A, scope: 'workspace' }, { colors: { primary: 'red;} body{display:none' } }, { systemId: saved.system.id, expectedRevision: saved.catalogRevision }),
-    'artifact/invalid-tokens',
-  );
-  await svc.setDesignDefault(A, null, saved.catalogRevision);
+  const html = (await svc.printable(A, page.id)).html;
+  assert.ok(html.includes('<style data-artifact-tokens>'));
+  for (const role of ['primary', 'text', 'background', 'action-text']) {
+    assert.ok(html.includes('--artifact-color-' + role + ':'), role);
+  }
+  assert.ok(html.includes('--artifact-color-primary: ' + DEFAULT_TOKENS.colors.primary + ';'));
+  assert.ok(html.includes('--artifact-font-family:'));
 });
 
 test('AC-019: concurrent writers do not lose content', async () => {
@@ -434,16 +428,7 @@ test('AC-093: tool writes and the design system honor an explicit workspace id',
     const exported = await run('artifact_export', { id: created.id, format: 'md', workspaceId: 'ws-b' });
     assert.ok(exported.path.startsWith(path.join(storeHome('ws-b', scratch), 'exports') + path.sep), exported.path);
 
-    const saved = await svc.saveDesignSystem(B, { colors: { primary: '#0b0c0d' } }, {createNew:true,expectedRevision:0,makeDefault:true});
-    const tokens = await run('design_system_read', { workspaceId: 'ws-b' });
-    assert.equal(tokens.source, 'workspace');
-    assert.match(tokens.tokens, /#0b0c0d/);
-    await run('design_system_update', { workspaceId: 'ws-b', systemId: saved.system.id, expectedRevision: saved.catalogRevision, tokens: { name: 'B brand' } });
-    assert.equal((await svc.designSystem(B)).tokens.name, 'B brand');
-
     await rejects(run('artifact_list', { scope: 'library', workspaceId: 'ws-b' }), 'artifact/bad-request');
-    await rejects(run('design_system_update', { scope: 'library', workspaceId: 'ws-b', tokens: { name: 'x' } }), 'artifact/bad-request');
-    await rejects(run('design_system_read', { workspaceId: 'ws-missing' }), 'artifact/no-workspace');
 
     await run('artifact_delete', { id: created.id, workspaceId: 'ws-b' });
     assert.ok((await svc.list(B, {})).items.every((item) => item.id !== created.id));
@@ -470,101 +455,6 @@ test('AC-026: scope prefixes and roots are enforced', async () => {
   const planted = new ArtifactService({ workspaceBase: WORKSPACE_BASE, libraryDir: 'artifacts/v1', home: escapeHome }, plantedRegistry);
   await rejects(planted.create({ workspaceId: '../escape' }, { type: 'doc', title: 'x', content: '', source: agent }), 'artifact/forbidden-path');
   assert.equal(await exists(escapeHome), false, 'an unsafe workspace id must not create a store');
-});
-
-test('AC-027: design system inherits and overrides per scope', async () => {
-  const svc = service();
-  await svc.saveDesignSystem({ scope: 'library' }, { colors: { primary: '#123456' }, name: 'Brand' }, {createNew:true,expectedRevision:0,makeDefault:true});
-  const inherited = await svc.designSystem(B);
-  assert.equal(inherited.source, 'library');
-  assert.equal(inherited.tokens.colors.primary, '#123456');
-  const saved = await svc.saveDesignSystem(B, { colors: { accent: '#abcdef' } }, {createNew:true,expectedRevision:0,makeDefault:true});
-  const overridden = await svc.designSystem(B);
-  assert.equal(overridden.source, 'workspace');
-  assert.equal(overridden.tokens.colors.accent, '#abcdef');
-  assert.equal(overridden.tokens.colors.primary, '#123456');
-  const library = await svc.designSystem({});
-  assert.equal(library.tokens.colors.accent, DEFAULT_TOKENS.colors.accent);
-  assert.equal((await svc.designSystem(A)).source, 'library');
-  await svc.setDesignDefault(B, null, saved.catalogRevision);
-  assert.equal((await svc.designSystem(B)).source, 'library');
-});
-
-test('the agent can save the briefed revision and read the design for an exact saved version', async () => {
-  const svc = service();
-  const { run, byName } = toolsFor('ses-a', wsA, svc);
-  const catalog = await run('design_system_list', {});
-  await rejects(run('design_system_update', { tokens: { name: 'Unversioned' } }), 'artifact/bad-request');
-  const { system, catalogRevision } = await run('design_system_update', {
-    tokens: { name: 'Paper', colors: { primary: '#325478' } }, createNew: true, makeDefault: true, expectedRevision: catalog.revision,
-  });
-  const brief = await run('artifact_brief', { type: 'page' });
-  assert.deepEqual(brief.system, system);
-  assert.match(byName.artifact_brief.output.render({}, brief)[0].text, new RegExp(system.id));
-  const newer = await run('design_system_update', { systemId: system.id, tokens: { colors: { primary: '#426589' } }, expectedRevision: catalogRevision });
-  const recipe = { id: 'handoff', name: 'Handoff', types: ['page'], purpose: 'Record next steps.' };
-  await run('artifact_guide_update', { recipe });
-  const created = await run('artifact_create', { type: 'page', title: 'Exact theme', content: PAGE, recipe: recipe.id,
-    systemId: brief.system.id, systemScope: brief.system.scope, systemRevision: brief.system.revision });
-  await run('artifact_guide_update', { removeRecipe: recipe.id });
-  const rebased = await run('artifact_rebase', { id: created.id, baseVersion: 1 });
-  assert.deepEqual(rebased.generation.system, newer.system);
-  assert.equal(rebased.generation.recipe, recipe.id);
-  const first = await run('artifact_read', { id: created.id, version: 1 });
-  assert.deepEqual(first.savedDesign.system, system);
-  assert.equal(first.savedDesign.tokens.colors.primary, '#325478');
-  assert.match(byName.artifact_read.output.render({}, first)[0].text, /Saved design:.*#325478/);
-  const current = await run('artifact_read', { id: created.id });
-  assert.equal(current.savedDesign.tokens.colors.primary, '#426589');
-  const original = await run('artifact_rebase', { id: created.id, baseVersion: 2, systemId: system.id, systemScope: system.scope, systemRevision: system.revision });
-  assert.deepEqual(original.generation.system, system);
-  assert.equal(original.generation.recipe, recipe.id);
-  await run('artifact_guide_update', { recipe: { ...recipe, id: 'next-steps' } });
-  const recipeOnly = await run('artifact_rebase', { id: created.id, baseVersion: 3, recipe: 'next-steps' });
-  assert.deepEqual(recipeOnly.generation.system, system, 'a recipe change does not adopt the latest design');
-  assert.equal(recipeOnly.generation.recipe, 'next-steps');
-  await run('artifact_guide_update', { removeRecipe: 'next-steps' });
-  await svc.setDesignDefault(A, null, newer.catalogRevision);
-});
-
-test('design settings RPC saves named revisions and clears only the default pointer', async () => {
-  const svc = service();
-  const handle = createHandler(svc);
-  const scope = { ...B, scope: 'workspace' };
-  const catalog = await handle('designSystems', scope);
-  assert.equal(catalog.ok, true);
-  const saved = await handle('saveDesignSystem', { ...scope, tokens: { name: 'RPC design' }, createNew: true, makeDefault: true, expectedRevision: catalog.value.revision });
-  assert.equal(saved.ok, true);
-  const { id, revision } = saved.value.system;
-  const stale = await handle('setDesignDefault', { ...scope, systemId: null, expectedRevision: catalog.value.revision });
-  assert.equal(stale.error.code, 'artifact/stale-catalog');
-  const cleared = await handle('setDesignDefault', { ...scope, systemId: null, expectedRevision: saved.value.catalogRevision });
-  assert.equal(cleared.ok, true);
-  assert.equal(cleared.value.source, 'library');
-  const prior = await handle('designSystem', { ...scope, systemId: id, systemScope: 'workspace', systemRevision: revision });
-  assert.deepEqual(prior.value.system, saved.value.system);
-});
-
-test('the Spreadsheet and Mockup can be read and exported when the design catalog is corrupt', async () => {
-  const svc = service();
-  const sheet = await svc.create(B, { type: 'sheet', title: 'Numbers', content: JSON.stringify({ schemaVersion: 1, sheets: [{ name: 'Items', cells: { A1: 123 } }] }), source: agent });
-  const mockup = await svc.create(B, { type: 'design', title: 'Panel', content: '<Frame name="Panel" w={160} h={100} fill="#112233" />', source: agent });
-  const dir = path.join(storeHome('ws-b'), 'design-systems');
-  const file = path.join(dir, 'index.json');
-  await fs.mkdir(dir, { recursive: true });
-  const previous = await exists(file) ? await fs.readFile(file) : undefined;
-  await fs.writeFile(file, 'invalid catalog');
-  try {
-    await rejects(svc.designSystem(B), 'artifact/corrupt');
-    assert.match((await svc.read(B, sheet.id)).content, /123/);
-    assert.match((await svc.printable(B, sheet.id)).html, /123/);
-    assert.ok((await svc.export(B, sheet.id, 'xlsx')).bytes > 0);
-    assert.match((await svc.read(B, mockup.id)).content, /Panel/);
-    assert.ok((await svc.export(B, mockup.id, 'png')).bytes > 0);
-  } finally {
-    if (previous) await fs.writeFile(file, previous);
-    else await fs.rm(file);
-  }
 });
 
 test('AC-010: the policy precedes any comment or script the page supplies', async () => {
@@ -653,18 +543,6 @@ test('AC-032: a link inside the tree cannot redirect writes or deletes', async (
   assert.deepEqual(await fs.readdir(outside), []);
 });
 
-test('AC-033: a token save is atomic and never leaves a partial file', async () => {
-  const svc = service();
-  const { revision } = await svc.listDesignSystems(B);
-  const saved = await svc.saveDesignSystem(B, { colors: { primary: '#010203' } }, { createNew: true, expectedRevision: revision });
-  const directory = path.join(storeHome('ws-b'), 'design-systems');
-  const file = path.join(directory, saved.system.id, '1.json');
-  const text = await fs.readFile(file, 'utf8');
-  assert.doesNotThrow(() => JSON.parse(text));
-  const leftovers = (await fs.readdir(directory)).filter((name) => name.includes('.tmp'));
-  assert.deepEqual(leftovers, []);
-});
-
 test('corrupt manifests are skipped by list', async () => {
   const svc = service();
   const created = await svc.create(A, { type: 'doc', title: 'Will corrupt', content: '', source: agent });
@@ -740,7 +618,7 @@ test('AC-070: only the core artifact skill registers and the tools load without 
     workspaceRegistry: registry,
     workingDirectory: { ensure: async () => wsA },
   });
-  assert.equal(registered.length, 15);
+  assert.equal(registered.length, 11);
   assert.ok(registered.includes('artifact_brief') && registered.includes('artifact_guide_update') && registered.includes('artifact_import') && registered.includes('artifact_patch'));
 });
 
@@ -786,17 +664,11 @@ test('AC-072: page checks return warnings without blocking the write', async () 
   assert.deepEqual(doc.warnings, []);
 });
 
-test('AC-073: dark tokens and the display font resolve', async () => {
-  const old = { schemaVersion: 1, name: 'Old', colors: { primary: '#111111' }, typography: { fontFamily: 'Georgia, serif' } };
-  const merged = mergeTokens(DEFAULT_TOKENS, old);
-  assert.equal(merged.colors.primary, '#111111');
-  assert.deepEqual(merged.colorsDark, DEFAULT_TOKENS.colorsDark);
-  assert.equal(merged.typography.displayFamily, DEFAULT_TOKENS.typography.displayFamily);
-  const css = tokensToCss(mergeTokens(DEFAULT_TOKENS, { colorsDark: { surface: '#000000' }, typography: { displayFamily: 'Charter, serif' } }));
-  assert.match(css, /--artifact-font-display: Charter, serif;/);
-  assert.match(css, /:root\[data-artifact-theme="dark"\] \{[^}]*--artifact-color-surface: #000000;/);
+test('AC-073: dark tokens and the display font resolve', () => {
+  const css = tokensToCss(DEFAULT_TOKENS);
+  assert.match(css, /--artifact-font-display: -apple-system/);
+  assert.match(css, /:root\[data-artifact-theme="dark"\] \{[^}]*--artifact-color-surface: #232324;/);
   assert.match(css, /@media \(prefers-color-scheme: dark\) \{\s*:root\[data-artifact-theme="auto"\]/);
-  await assert.rejects(Promise.resolve().then(() => mergeTokens(DEFAULT_TOKENS, { colorsDark: { text: 'red;}' } })), (error) => error.code === 'artifact/invalid-tokens');
   const optedIn = composePage('<meta name="color-scheme" content="light dark"><p>x</p>', css, PAGE_CSP, 't', '', 'dark');
   assert.match(optedIn, /<html data-artifact-theme="dark">/);
   assert.match(composePage('<p>x</p>', css, PAGE_CSP, 't', '', 'dark'), /<html><head>/);
@@ -969,11 +841,10 @@ test('SHEET-AC-007: sheet csv, xlsx, and printable output carry computed values'
   await fs.rm(storeHome('ws-a'), { recursive: true, force: true });
 });
 
-test('SHEET-AC-008: a sheet cannot be rebased and list filters by its type', async () => {
+test('SHEET-AC-008: the list filters by type', async () => {
   const svc = service();
   const { run } = toolsFor('ses-a', wsA, svc);
-  const created = await run('artifact_create', { type: 'sheet', title: 'No rebase', content: sheetFixture() });
-  await rejects(svc.rebase(A, created.id, { baseVersion: 1, source: { origin: 'user', action: 'rebase' } }), 'artifact/unsupported-type');
+  const created = await run('artifact_create', { type: 'sheet', title: 'Typed', content: sheetFixture() });
   const listed = await svc.list(A, { type: 'sheet' });
   assert.ok(listed.items.some((item) => item.id === created.id));
   const pages = await svc.list(A, { type: 'page' });

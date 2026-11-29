@@ -1,5 +1,9 @@
+import { DEFAULT_TOKENS, tokensToCss } from '../contract.js';
 import type { PageTheme } from '../contract.js';
 import { PAGE_CSP, PRINT_HOOK, composePage } from '../render.js';
+
+/** The token CSS every page preview and gallery cover is composed with. */
+export const PAGE_TOKEN_CSS = tokensToCss(DEFAULT_TOKENS);
 
 /** The only sandbox flag a preview gets: scripts run, but in an opaque origin with no network. */
 export const PREVIEW_SANDBOX = 'allow-scripts';

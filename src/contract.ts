@@ -47,7 +47,7 @@ export const MAX_LIST_LIMIT = 50;
 /** Who produced a version. */
 export interface VersionSource {
   origin: 'agent' | 'user';
-  action: 'create' | 'update' | 'restore' | 'rebase';
+  action: 'create' | 'update' | 'restore';
   sessionId?: string;
   restoredFrom?: number;
 }
@@ -89,8 +89,7 @@ export interface ListResult {
   truncated: boolean;
 }
 
-/** Design tokens that page and doc output inherit. */
-/** Semantic colors shared by pages, documents, and the token editor. */
+/** Semantic colors shared by pages, documents, and mockups. */
 export interface TokenColors {
   primary: string;
   accent: string;
@@ -115,26 +114,12 @@ export const COLOR_ROLES = [
 ] as const satisfies readonly (keyof TokenColors)[];
 
 export interface DesignTokens {
-  schemaVersion: 1;
-  name: string;
   colors: TokenColors;
   /** Colors for a dark theme. A page opts in with a color-scheme meta that names dark. */
   colorsDark: TokenColors;
   typography: { fontFamily: string; displayFamily: string; monoFamily: string; scale: number[] };
   spacing: { unit: number; scale: number[] };
   radius: { sm: number; md: number; lg: number };
-  notes: string;
-}
-
-/** Where resolved tokens came from. */
-export type TokenSource = 'workspace' | 'library' | 'default';
-
-export interface ResolvedDesignSystem {
-  tokens: DesignTokens;
-  source: TokenSource;
-  css: string;
-  system?: DesignSystemRef;
-  catalogRevision?: number;
 }
 
 /** One targetable layer. Its path is the dotted index chain from the page. */
@@ -190,14 +175,11 @@ export function isDesignInfo(value: unknown): value is DesignInfo {
   );
 }
 
-/** What `get` returns: the content plus the token CSS the renderer injects. */
+/** What `get` returns: the content and the version it came from. */
 export interface ArtifactPayload {
   manifest: Manifest;
   content: string;
   version: number;
-  designCss: string;
-  /** The resolved tokens, so the document editor can match the export. */
-  design: DesignTokens;
   generation?: GenerationSummary;
   /** The compiled summary of a design, when the read could produce one. */
   designInfo?: DesignInfo;
@@ -223,7 +205,7 @@ export function isVersionSource(value: unknown): value is VersionSource {
   const action = 'action' in value ? value.action : undefined;
   return (
     (origin === 'agent' || origin === 'user') &&
-    (action === 'create' || action === 'update' || action === 'restore' || action === 'rebase')
+    (action === 'create' || action === 'update' || action === 'restore')
   );
 }
 
@@ -317,31 +299,29 @@ export function scopeOfId(id: string): Scope | undefined {
   return id.startsWith('art_ws_') ? 'workspace' : 'library';
 }
 
-/** The default design system: neutral, readable, and offline (system font stacks only). */
+/** The one built-in token set: readable in both themes and offline. */
+const SANS = '-apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Helvetica Neue", Helvetica, Arial, sans-serif';
 export const DEFAULT_TOKENS: DesignTokens = {
-  schemaVersion: 1,
-  name: 'Default',
   colors: {
-    primary: '#284c79', accent: '#3f6797', surface: '#ffffff', text: '#1f2328', muted: '#505861',
-    background: '#f6f7f8', raised: '#e9edf0', border: '#ccd2d8', control: '#737e89',
-    action: '#284c79', actionText: '#ffffff', focus: '#3467a0',
-    success: '#245a40', warning: '#77500e', danger: '#8c3434',
+    primary: '#3a6ad6', accent: '#4176e6', surface: '#ffffff', text: '#0f1115', muted: '#61666b',
+    background: '#ffffff', raised: '#f5f6f7', border: '#e5e5e5', control: '#81858c',
+    action: '#0f1115', actionText: '#ffffff', focus: '#4176e6',
+    success: '#15803d', warning: '#b45309', danger: '#c81e1e',
   },
   colorsDark: {
-    primary: '#a8c8f4', accent: '#86aee5', surface: '#202428', text: '#f1f3f5', muted: '#b7c0c8',
-    background: '#171a1d', raised: '#2b3036', border: '#434b54', control: '#8995a0',
-    action: '#a8c8f4', actionText: '#171a1d', focus: '#9ac3f1',
-    success: '#8fc9a7', warning: '#e0b66f', danger: '#e59a9a',
+    primary: '#7aaaff', accent: '#7aaaff', surface: '#232324', text: '#f9fafb', muted: '#cfd3d6',
+    background: '#151517', raised: '#2c2c2e', border: '#3b3b3d', control: '#81858c',
+    action: '#f9fafb', actionText: '#0f1115', focus: '#7aaaff',
+    success: '#4ed17e', warning: '#f7ad31', danger: '#f87171',
   },
   typography: {
-    fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-    displayFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-    monoFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
+    fontFamily: SANS,
+    displayFamily: SANS,
+    monoFamily: '"SF Mono", "JetBrains Mono", "Fira Code", Consolas, "Liberation Mono", Menlo, Courier, monospace',
     scale: [12, 14, 16, 20, 24, 32, 40],
   },
   spacing: { unit: 4, scale: [4, 8, 12, 16, 24, 32, 48] },
-  radius: { sm: 4, md: 8, lg: 12 },
-  notes: '',
+  radius: { sm: 8, md: 12, lg: 16 },
 };
 
 /** Map JSON role names to the CSS naming convention. */
@@ -393,47 +373,14 @@ export function tokenVariables(tokens: DesignTokens, dark: boolean): Record<stri
   return vars;
 }
 
-export const SYSTEM_ID_PATTERN = /^ds_[a-z0-9]{16}$/;
 export const DIGEST_PATTERN = /^sha256:[a-f0-9]{64}$/;
 
-export interface DesignSystemRef {
-  id: string;
-  revision: number;
-  scope: Scope;
-  name: string;
-}
-export interface DesignSelection {
-  systemId?: string;
-  systemScope?: Scope;
-  revision?: number;
-}
-export interface DesignSaveOptions {
-  systemId?: string;
-  expectedRevision: number;
-  createNew?: boolean;
-  makeDefault?: boolean;
-}
-export interface DesignCatalog {
-  scope: Scope;
-  revision: number;
-  defaultId: string | null;
-  systems: DesignSystemRef[];
-}
+/** The bounded summary of the generation a version pinned. */
 export interface GenerationSummary {
   hash: string;
   bytes: number;
-  system: DesignSystemRef | null;
   recipe: string | null;
   kit: string | null;
-}
-
-export function isDesignSystemRef(value: unknown): value is DesignSystemRef {
-  if (value === null || typeof value !== 'object') return false;
-  const row: Record<string, unknown> = { ...value };
-  return typeof row.id === 'string' && SYSTEM_ID_PATTERN.test(row.id)
-    && typeof row.revision === 'number' && Number.isSafeInteger(row.revision) && row.revision > 0
-    && (row.scope === 'workspace' || row.scope === 'library')
-    && typeof row.name === 'string' && row.name.length > 0 && row.name.length <= 80;
 }
 
 export function isGenerationSummary(value: unknown): value is GenerationSummary {
@@ -441,7 +388,6 @@ export function isGenerationSummary(value: unknown): value is GenerationSummary 
   const row: Record<string, unknown> = { ...value };
   return typeof row.hash === 'string' && DIGEST_PATTERN.test(row.hash)
     && typeof row.bytes === 'number' && Number.isSafeInteger(row.bytes) && row.bytes > 0 && row.bytes <= 65536
-    && (row.system === null || isDesignSystemRef(row.system))
     && (row.recipe === null || typeof row.recipe === 'string' && RECIPE_PATTERN.test(row.recipe))
     && (row.kit === null || typeof row.kit === 'string' && row.kit.length <= 20);
 }

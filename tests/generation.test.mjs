@@ -70,7 +70,7 @@ test('GEN-AC-024: each artifact type has a technical brief without selecting a r
   }
 });
 
-test('GEN-AC-026: a Page can be created, edited, and exported without a skill, recipe, kit, or named system', async () => {
+test('GEN-AC-026: a Page can be created, edited, and exported without a skill, recipe, or kit', async () => {
   const { run } = toolsFor('ses-b');
   const { brief, recipe } = await run('artifact_brief', { type: 'page' });
   assert.match(brief, /The Page kit is optional/);
@@ -78,7 +78,6 @@ test('GEN-AC-026: a Page can be created, edited, and exported without a skill, r
   const content = '<!doctype html><meta name="viewport" content="width=device-width"><style>body{color:var(--artifact-color-text)}</style><h1>First draft</h1>';
   const created = await run('artifact_create', { type: 'page', title: 'Standalone', content });
   assert.equal(created.recipe, null);
-  assert.equal(created.generation.system, null);
   assert.equal(created.generation.kit, null);
   assert.deepEqual(created.warnings, []);
   const saved = await run('artifact_read', { id: created.id });
@@ -92,7 +91,7 @@ test('GEN-AC-026: a Page can be created, edited, and exported without a skill, r
   assert.doesNotMatch(html, /data-artifact-kit|First draft/);
 });
 
-test('GEN-AC-025: sheet guidance skips recipes and only page and document guidance offers rebase', async () => {
+test('GEN-AC-025: sheet guidance skips recipes and only page and document guidance pins a recipe and kit', async () => {
   const { run } = toolsFor('ses-b');
   const sheet = await run('artifact_brief', { type: 'sheet' });
   assert.equal(sheet.recipe, null);
@@ -109,8 +108,8 @@ test('GEN-AC-025: sheet guidance skips recipes and only page and document guidan
   await assert.rejects(run('artifact_brief', { type: 'sheet', recipe: 'handoff' }), error => error.code === 'artifact/unknown-recipe');
   for (const type of ['page', 'doc']) {
     const { brief } = await run('artifact_brief', { type });
-    assert.match(brief, /artifact_rebase/);
-    assert.match(brief, /pins/);
+    assert.match(brief, /pins its recipe and page kit/);
+    assert.doesNotMatch(brief, /artifact_rebase/);
   }
   const { brief } = await run('artifact_brief', { type: 'design' });
   assert.match(brief, /no pinned generation snapshot/);
@@ -126,7 +125,7 @@ test('GEN-AC-001: the brief is deterministic and orders the layers by precedence
   const first = (await run('artifact_brief', { type: 'page', recipe: handoff.id })).brief;
   const second = (await run('artifact_brief', { type: 'page', recipe: handoff.id })).brief;
   assert.equal(first, second, 'the same inputs must give the same brief');
-  const order = ['## Project conventions', '## User preferences', '## Recipe: Team handoff', '## Design system', '## Components', '## Save'].map((head) => first.indexOf(head));
+  const order = ['## Project conventions', '## User preferences', '## Recipe: Team handoff', '## Design tokens', '## Components', '## Save'].map((head) => first.indexOf(head));
   assert.ok(order.every((index) => index >= 0), 'every layer is present');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'layers appear narrowest first');
   assert.match(first, /LeadQuity/);
@@ -302,15 +301,15 @@ test('GEN-AC-014: the brief for a mockup carries literal token values', async ()
 
 test('GEN-AC-015: library briefs and renders do not depend on the calling workspace', async () => {
   const svc = service();
-  await svc.saveDesignSystem({ workspaceId: 'ws-a' }, { name: 'Project A brand' }, {createNew:true,expectedRevision:0,makeDefault:true});
   const a = await toolsFor('ses-a', svc).run('artifact_brief', { scope: 'library', type: 'page' });
   const b = await toolsFor('ses-b', svc).run('artifact_brief', { scope: 'library', type: 'page' });
   assert.equal(a.brief, b.brief);
-  assert.doesNotMatch(a.brief, /LeadQuity|Project A brand/);
+  assert.doesNotMatch(a.brief, /LeadQuity/);
   const artifact = await svc.create({ scope: 'library' }, { type: 'page', title: 'Shared', content: KIT_PAGE('<h1>Shared</h1>'), source: { origin: 'agent', action: 'create' } });
   const first = await svc.read({ workspaceId: 'ws-a' }, artifact.id);
   const second = await svc.read({ workspaceId: 'ws-b' }, artifact.id);
-  assert.deepEqual(first.design, second.design);
+  assert.equal(first.content, second.content);
+  assert.deepEqual(first.generation, second.generation);
 });
 
 test('GEN-AC-016: prototype names are not kit releases and inert examples cannot activate the kit', () => {

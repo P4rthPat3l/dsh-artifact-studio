@@ -367,7 +367,7 @@ The canvas adds no stored state. The scene graph lives in the browser while the 
 | --- | --- | --- | --- | --- |
 | Contract | Types, content files, formats, payload | `src/contract.ts` | `ARTIFACT_TYPES`, `CONTENT_FILE`, `FORMATS_BY_TYPE` | Yes |
 | Store | Versioned text storage | `src/host/lib/store.ts` | `ArtifactStore` | Yes |
-| Service | Scope, design system, export facade | `src/host/lib/service.ts` | `ArtifactService` | Yes |
+| Service | Scope, generation, export facade | `src/host/lib/service.ts` | `ArtifactService` | Yes |
 | RPC | Endpoint dispatch | `src/host/lib/rpc.ts` | `ENDPOINTS` | Yes |
 | Export | File writers | `src/host/lib/export.ts` | `writeExport` | Yes |
 | Tools | Agent surface | `src/host/lib/tools.ts` | `createTools` | Yes |
@@ -1179,7 +1179,7 @@ Status: AC-001 to AC-042 are implemented and covered by host, engine, route, and
 **Given** the gallery, create menu, chat card, tile subtitle, and tab copy
 **When** they name the design type
 **Then** EN reads Mockup and ZH reads 原型
-**And** the stored type stays design and the token editor stays Design system
+**And** the stored type and every code identifier stay design
 
 ### AC-060: Gallery covers fetch only for visible mockups
 

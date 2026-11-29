@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
-import { PREVIEW_SANDBOX, linkFrom, pageDocument, selectionFrom } from './frames.js';
+import { PAGE_TOKEN_CSS, PREVIEW_SANDBOX, linkFrom, pageDocument, selectionFrom } from './frames.js';
 import { openPageLink } from './runtime.js';
 
 /** Props for one sandboxed page preview. */
 export interface PageFrameProps {
   content: string;
-  designCss: string;
   title: string;
   frameTitle: string;
   /** Whether the Harness shows its dark theme; only pages that opted in follow it. */
@@ -20,7 +19,7 @@ export interface PageFrameProps {
  * @param props the content and labels.
  * @returns the frame.
  */
-export function PageFrame({ content, designCss, title, frameTitle, dark = false, onSelectionText }: PageFrameProps) {
+export function PageFrame({ content, title, frameTitle, dark = false, onSelectionText }: PageFrameProps) {
   const [url, setUrl] = useState<string | null>(null);
   const [navigated, setNavigated] = useState(false);
   const loads = useRef(0);
@@ -32,10 +31,10 @@ export function PageFrame({ content, designCss, title, frameTitle, dark = false,
   useEffect(() => {
     loads.current = 0;
     setNavigated(false);
-    const next = URL.createObjectURL(new Blob([pageDocument(content, designCss, title, dark ? 'dark' : 'light', bridge)], { type: 'text/html' }));
+    const next = URL.createObjectURL(new Blob([pageDocument(content, PAGE_TOKEN_CSS, title, dark ? 'dark' : 'light', bridge)], { type: 'text/html' }));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
-  }, [content, designCss, title, dark, bridge]);
+  }, [content, title, dark, bridge]);
 
   useEffect(() => {
     const onMessage = (event: MessageEvent) => {

@@ -1,17 +1,12 @@
-import { isDesignInfo, isManifest, isVersionSource, isGenerationSummary, isDesignSystemRef } from '../contract.js';
+import { isDesignInfo, isManifest, isVersionSource, isGenerationSummary } from '../contract.js';
 import type {
   ArtifactPayload,
-  DesignSelection,
-  DesignSaveOptions,
-  DesignCatalog,
   ArtifactType,
-  DesignTokens,
   ExportFormat,
   ExportedFile,
   ListResult,
   Manifest,
   PreviewResult,
-  ResolvedDesignSystem,
   Scope,
   TransferMode,
   VersionEntry,
@@ -92,8 +87,6 @@ function isPayload(value: unknown): value is ArtifactPayload {
     isManifest(value.manifest) &&
     typeof value.content === 'string' &&
     typeof value.version === 'number' &&
-    typeof value.designCss === 'string' &&
-    isTokens(value.design) &&
     (value.generation === undefined || isGenerationSummary(value.generation)) &&
     (value.designInfo === undefined || isDesignInfo(value.designInfo))
   );
@@ -149,37 +142,7 @@ function isPreview(value: unknown): value is PreviewResult {
   );
 }
 
-function isTokens(value: unknown): value is DesignTokens {
-  return (
-    isObject(value) &&
-    value.schemaVersion === 1 &&
-    typeof value.name === 'string' &&
-    isObject(value.colors) &&
-    isObject(value.colorsDark) &&
-    isObject(value.typography) &&
-    isObject(value.spacing) &&
-    isObject(value.radius)
-  );
-}
-
-function isDesign(value: unknown): value is ResolvedDesignSystem {
-  return (
-    isObject(value) &&
-    isTokens(value.tokens) &&
-    (value.source === 'workspace' || value.source === 'library' || value.source === 'default') &&
-    typeof value.css === 'string' &&
-    (value.system === undefined || isDesignSystemRef(value.system))
-  );
-}
-
-function isCatalog(value: unknown): value is DesignCatalog {
-  return isObject(value) && (value.scope === 'workspace' || value.scope === 'library')
-    && typeof value.revision === 'number' && Number.isSafeInteger(value.revision) && value.revision >= 0
-    && (value.defaultId === null || typeof value.defaultId === 'string')
-    && Array.isArray(value.systems) && value.systems.every(isDesignSystemRef);
-}
-
-/** Where a request goes: a scope, plus the workspace for design-system resolution. */
+/** Where a request goes: a scope and the workspace a library render borrows. */
 export interface Where {
   workspaceId: string | null;
   scope: Scope;
@@ -216,17 +179,6 @@ export const api = {
   printable: (where: Where, id: string, version?: number) => call('printable', { ...fields(where), id, version }, isPrintable),
   preview: (where: Where, id: string, version?: number, signal?: AbortSignal) =>
     call('preview', { ...fields(where), id, ...(version === undefined ? {} : { version }) }, isPreview, signal),
-  designSystem: (workspaceId: string | null, signal?: AbortSignal) =>
-    call('designSystem', workspaceId === null ? {} : { workspaceId }, isDesign, signal),
-  selectedDesign: (where: Where, selection: DesignSelection = {}, signal?: AbortSignal) =>
-    call('designSystem', { ...fields(where), systemId: selection.systemId, systemScope: selection.systemScope, systemRevision: selection.revision }, isDesign, signal),
-  designSystems: (where: Where, signal?: AbortSignal) => call('designSystems', fields(where), isCatalog, signal),
-  saveDesignSystem: (where: Where, tokens: DesignTokens, options: DesignSaveOptions) =>
-    call('saveDesignSystem', { ...fields(where), tokens, ...options }, isDesign),
-  setDesignDefault: (where: Where, systemId: string | null, expectedRevision: number) =>
-    call('setDesignDefault', { ...fields(where), systemId, expectedRevision }, isDesign),
-  rebase: (where: Where, id: string, baseVersion: number, selection: DesignSelection = {}) =>
-    call('rebase', { ...fields(where), id, baseVersion, systemId: selection.systemId, systemScope: selection.systemScope, systemRevision: selection.revision }, hasManifest),
 };
 
 /**
@@ -247,8 +199,6 @@ export function errorKey(code: string | undefined): string {
   switch (code) {
     case 'artifact/not-found':
       return 'error.notFound';
-    case 'artifact/stale-catalog':
-      return 'error.staleCatalog';
     case 'artifact/writer-busy':
       return 'error.writerBusy';
     case 'artifact/unsupported-kit':
@@ -265,8 +215,6 @@ export function errorKey(code: string | undefined): string {
       return 'error.forbidden';
     case 'artifact/corrupt':
       return 'error.corrupt';
-    case 'artifact/invalid-tokens':
-      return 'error.tokens';
     case 'artifact/library-unavailable':
       return 'error.library';
     case 'artifact/design-invalid':

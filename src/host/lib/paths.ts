@@ -147,7 +147,7 @@ export async function workspaceRoot(config: RootConfig, workspace: WorkspaceReco
 
 /**
  * The workspace root only when it already exists, without creating anything.
- * Reading the design system must not leave an empty store behind.
+ * Reading the guides must not leave an empty store behind.
  * @param config the root config.
  * @param workspace the workspace record.
  * @returns the root, or undefined when the workspace has no store yet.

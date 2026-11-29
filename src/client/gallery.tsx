@@ -4,7 +4,6 @@ import {
   TextShimmer,
   Input,
   IconSearchOutlineRegular,
-  IconChevronLeftOutlineRegular,
   IconCopyOutlineRegular,
   IconPinFillRegular,
   IconPinOutlineRegular,
@@ -18,11 +17,10 @@ import { formatArtifactAddress } from '../contract.js';
 import type { ArtifactAddress, ArtifactType, ListResult, Manifest, Scope } from '../contract.js';
 import { api, codeOf, errorKey } from './api.js';
 import type { Where } from './api.js';
-import { DesignEditor } from './design-editor.jsx';
-import { pageDocument } from './frames.js';
+import { PAGE_TOKEN_CSS, pageDocument } from './frames.js';
 import type { Translator } from './harness.js';
 import { formatCellRef, parseSheetWorkbook, usedBounds } from '../sheet/model.js';
-import { IconDesign, IconDoc, IconPage, IconPalette, IconSheet } from './icons.jsx';
+import { IconDesign, IconDoc, IconPage, IconSheet } from './icons.jsx';
 import { relativeTime } from './locale.js';
 import { useHarnessDark } from './theme.js';
 import { togglePin, usePins } from './preferences.js';
@@ -76,7 +74,7 @@ export function parseScopeValue(value: string | null | undefined): GalleryScope 
 /**
  * Build the view of one manifest, or nothing when a workspace is unknown.
  * @param manifest the listed manifest.
- * @param contextWorkspaceId the project that supplies design tokens to library renders.
+ * @param contextWorkspaceId the project whose workspace id a library read carries.
  * @param project the owning project, or null for a library artifact.
  * @returns the view.
  */
@@ -112,18 +110,15 @@ function openArtifact(open: ((address: string) => void) | undefined, view: Artif
 interface CoverData {
   version: number;
   content: string;
-  designCss: string;
 }
 
 /**
- * The cache key of a cover. A library render uses the context project's
- * tokens, so the same library artifact can look different per project.
+ * The cache key of a cover.
  * @param view the artifact.
  * @returns the cache key.
  */
 function coverKey(view: ArtifactView): string {
-  const address = formatArtifactAddress(view.address);
-  return view.manifest.scope === 'library' ? address + '@' + (view.where.workspaceId ?? '') : address;
+  return formatArtifactAddress(view.address);
 }
 
 const coverCache = new Map<string, CoverData>();
@@ -184,7 +179,7 @@ function loadCover(view: ArtifactView): Promise<CoverData> {
   const request = api
     .get(view.where, view.manifest.id)
     .then((payload) => {
-      const data: CoverData = { version: payload.version, content: payload.content, designCss: payload.designCss };
+      const data: CoverData = { version: payload.version, content: payload.content };
       const previous = coverCache.get(key);
       if (previous === undefined || previous.version <= data.version) {
         if (coverCache.size >= 60) coverCache.clear();
@@ -367,7 +362,7 @@ function ArtifactCover({ t, view }: { t: Translator; view: ArtifactView }) {
       setUrl(null);
       return undefined;
     }
-    const next = URL.createObjectURL(new Blob([coverHtml(pageDocument(data.content, data.designCss, title, dark ? 'dark' : 'light'))], { type: 'text/html' }));
+    const next = URL.createObjectURL(new Blob([coverHtml(pageDocument(data.content, PAGE_TOKEN_CSS, title, dark ? 'dark' : 'light'))], { type: 'text/html' }));
     setUrl(next);
     return () => URL.revokeObjectURL(next);
   }, [data, type, title, dark]);
@@ -494,7 +489,7 @@ interface ListSource {
  * The sources the current scope reads.
  * @param scope the scope.
  * @param projects the registered projects.
- * @param contextWorkspaceId the project that supplies library design tokens.
+ * @param contextWorkspaceId the project that supplies the workspace id for library reads.
  * @returns one source per store.
  */
 function sourcesOf(scope: GalleryScope, projects: readonly GalleryProject[], contextWorkspaceId: string | null): ListSource[] {
@@ -523,7 +518,7 @@ type ScopeState =
  * failures. The global scope fans out to every project and the library.
  * @param scope the scope.
  * @param projects the registered projects.
- * @param contextWorkspaceId the project that supplies library design tokens.
+ * @param contextWorkspaceId the project that supplies the workspace id for library reads.
  * @param query the search text.
  * @param type the type filter.
  * @param changes a counter that forces a reload.
@@ -678,7 +673,6 @@ export interface GalleryBodyProps {
 export function GalleryBody({ t, projects, scope, contextWorkspaceId, onScopeChange, scopeLocked = false, open }: GalleryBodyProps) {
   const [query, setQuery] = useState('');
   const [type, setType] = useState<ArtifactType | undefined>(undefined);
-  const [view, setView] = useState<'list' | 'design'>('list');
   const [menu, setMenu] = useState(false);
   const [localChanges, setLocalChanges] = useState(0);
   const changes = useListChanges() + localChanges;
@@ -686,10 +680,6 @@ export function GalleryBody({ t, projects, scope, contextWorkspaceId, onScopeCha
   const list = useScopeList(scope, projects, contextWorkspaceId, query, type, changes);
   const typeId = useId();
   const targetProject = projects.find((project) => project.workspaceId === contextWorkspaceId) ?? null;
-  const designWorkspaceId = scope.kind === 'library' ? null : contextWorkspaceId;
-  const designProject = designWorkspaceId === null
-    ? null
-    : projects.find((project) => project.workspaceId === designWorkspaceId) ?? null;
   const createScope: Scope = scope.kind === 'library' || targetProject === null ? 'library' : 'workspace';
   const createTitle = createScope === 'library' ? t('scope.library') : targetProject?.title ?? t('scope.library');
   const state = list.state;
@@ -723,132 +713,110 @@ export function GalleryBody({ t, projects, scope, contextWorkspaceId, onScopeCha
     <section className="art-root" data-dsh-artifact-studio="">
       <header className="art-header">
         <div className="art-heading">
-          {view === 'design' ? (
-            <Tooltip label={t('panel')} side="bottom" portal>
-              <Button size="sm" className="art-icon-button" aria-label={t('panel')} onClick={() => setView('list')}>
-                <IconChevronLeftOutlineRegular size={16} />
-              </Button>
-            </Tooltip>
-          ) : null}
-          <span className="art-title">{view === 'design' ? t('design.title') : t('panel')}</span>
+          <span className="art-title">{t('panel')}</span>
         </div>
-        {view === 'list' ? (
-          scopeLocked ? (
-            <span className="art-scope-fixed" title={targetProject?.title ?? t('scope.workspace')}>
-              {targetProject?.title ?? t('scope.workspace')}
-            </span>
-          ) : (
-            <label className="art-workspace">
-              <span className="art-workspace-label">{t('scope.label')}</span>
-              <select
-                className="art-select art-workspace-select"
-                aria-label={t('scope.label')}
-                value={formatScope(scope)}
-                onChange={(event) => {
-                  const next = parseScopeValue(event.target.value);
-                  if (next !== undefined) onScopeChange?.(next);
-                }}
-              >
-                <option value="all">{t('scope.all')}</option>
-                {projects.map((project) => (
-                  <option key={project.workspaceId} value={'ws:' + project.workspaceId}>{project.title}</option>
-                ))}
-                <option value="library">{t('scope.library')}</option>
-              </select>
-            </label>
-          )
-        ) : null}
-        {view === 'list' ? (
-          <div className="art-actions">
-            <Tooltip label={t('gallery.design')} side="bottom" portal>
-              <Button size="sm" className="art-icon-button" aria-label={t('gallery.design')} onClick={() => setView('design')}>
-                <IconPalette size={16} />
-              </Button>
-            </Tooltip>
-            <Tooltip label={t('gallery.refresh')} side="bottom" portal>
-              <Button size="sm" className="art-icon-button" aria-label={t('gallery.refresh')} onClick={() => setLocalChanges((value) => value + 1)}>
-                <IconRefreshOutlineRegular size={16} />
-              </Button>
-            </Tooltip>
-            <Menu
-              open={menu}
-              onClose={() => setMenu(false)}
-              align="end"
-              portal
-              autoFocus
-              items={[
-                { id: 'page', label: t('gallery.newPage') + ' · ' + createTitle, icon: <IconPage size={14} /> },
-                { id: 'doc', label: t('gallery.newDoc') + ' · ' + createTitle, icon: <IconDoc size={14} /> },
-                { id: 'sheet', label: t('gallery.newSheet') + ' · ' + createTitle, icon: <IconSheet size={14} /> },
-                { id: 'design', label: t('gallery.newDesign') + ' · ' + createTitle, icon: <IconDesign size={14} /> },
-              ]}
-              onSelect={(entry) => { setMenu(false); void onCreate(entry === 'doc' ? 'doc' : entry === 'design' ? 'design' : entry === 'sheet' ? 'sheet' : 'page', createScope); }}
-              anchor={<Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((value) => !value)}>{t('gallery.create')}</Button>}
+        {scopeLocked ? (
+          <span className="art-scope-fixed" title={targetProject?.title ?? t('scope.workspace')}>
+            {targetProject?.title ?? t('scope.workspace')}
+          </span>
+        ) : (
+          <label className="art-workspace">
+            <span className="art-workspace-label">{t('scope.label')}</span>
+            <select
+              className="art-select art-workspace-select"
+              aria-label={t('scope.label')}
+              value={formatScope(scope)}
+              onChange={(event) => {
+                const next = parseScopeValue(event.target.value);
+                if (next !== undefined) onScopeChange?.(next);
+              }}
+            >
+              <option value="all">{t('scope.all')}</option>
+              {projects.map((project) => (
+                <option key={project.workspaceId} value={'ws:' + project.workspaceId}>{project.title}</option>
+              ))}
+              <option value="library">{t('scope.library')}</option>
+            </select>
+          </label>
+        )}
+        <div className="art-actions">
+          <Tooltip label={t('gallery.refresh')} side="bottom" portal>
+            <Button size="sm" className="art-icon-button" aria-label={t('gallery.refresh')} onClick={() => setLocalChanges((value) => value + 1)}>
+              <IconRefreshOutlineRegular size={16} />
+            </Button>
+          </Tooltip>
+          <Menu
+            open={menu}
+            onClose={() => setMenu(false)}
+            align="end"
+            portal
+            autoFocus
+            items={[
+              { id: 'page', label: t('gallery.newPage') + ' · ' + createTitle, icon: <IconPage size={14} /> },
+              { id: 'doc', label: t('gallery.newDoc') + ' · ' + createTitle, icon: <IconDoc size={14} /> },
+              { id: 'sheet', label: t('gallery.newSheet') + ' · ' + createTitle, icon: <IconSheet size={14} /> },
+              { id: 'design', label: t('gallery.newDesign') + ' · ' + createTitle, icon: <IconDesign size={14} /> },
+            ]}
+            onSelect={(entry) => { setMenu(false); void onCreate(entry === 'doc' ? 'doc' : entry === 'design' ? 'design' : entry === 'sheet' ? 'sheet' : 'page', createScope); }}
+            anchor={<Button size="sm" variant="outline" icon={<IconPlusOutlineRegular size={14} />} aria-haspopup="menu" aria-expanded={menu} onClick={() => setMenu((value) => !value)}>{t('gallery.create')}</Button>}
+          />
+        </div>
+      </header>
+      <div className="art-scroll">
+        <div className="art-gallery">
+          <div className="art-toolbar">
+            <Input
+              icon={<IconSearchOutlineRegular size={16} />}
+              className="art-search"
+              type="search"
+              aria-label={t('gallery.searchLabel')}
+              placeholder={t('gallery.search')}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <SegmentedControl<'all' | ArtifactType>
+              id={typeId}
+              className="art-segment"
+              label={t('filter.type')}
+              value={type ?? 'all'}
+              options={[{ value: 'all', label: t('type.all') }, { value: 'page', label: t('type.page') }, { value: 'doc', label: t('type.doc') }, { value: 'sheet', label: t('type.sheet') }, { value: 'design', label: t('type.design') }]}
+              onChange={(next) => setType(next === 'all' ? undefined : next)}
             />
           </div>
-        ) : null}
-      </header>
-      {view === 'design' ? (
-        <div className="art-scroll">
-          <DesignEditor t={t} workspaceId={designWorkspaceId} workspaceTitle={designProject?.title} />
-        </div>
-      ) : (
-        <div className="art-scroll">
-          <div className="art-gallery">
-            <div className="art-toolbar">
-              <Input
-                icon={<IconSearchOutlineRegular size={16} />}
-                className="art-search"
-                type="search"
-                aria-label={t('gallery.searchLabel')}
-                placeholder={t('gallery.search')}
-                value={query}
-                onChange={(event) => setQuery(event.target.value)}
-              />
-              <SegmentedControl<'all' | ArtifactType>
-                id={typeId}
-                className="art-segment"
-                label={t('filter.type')}
-                value={type ?? 'all'}
-                options={[{ value: 'all', label: t('type.all') }, { value: 'page', label: t('type.page') }, { value: 'doc', label: t('type.doc') }, { value: 'sheet', label: t('type.sheet') }, { value: 'design', label: t('type.design') }]}
-                onChange={(next) => setType(next === 'all' ? undefined : next)}
-              />
-            </div>
-            <div role="tabpanel" id={typeId + '-' + (type ?? 'all') + '-panel'} aria-labelledby={typeId + '-' + (type ?? 'all')}>
-              {state.status === 'loading' ? <div className="art-state" role="status"><TextShimmer active>{t('empty.loading')}</TextShimmer></div> : null}
-              {state.status === 'failed' ? (
-                <div className="art-state" role="alert">
-                  <p className="art-empty-title">{t(errorKey(state.code))}</p>
-                  <Button size="sm" variant="outline" onClick={() => setLocalChanges((value) => value + 1)}>{t('action.retry')}</Button>
-                </div>
-              ) : null}
-              {state.status === 'ready' && state.failed > 0 ? (
-                <div className="art-bar" data-tone="warn" role="status">
-                  <span>{t('gallery.failedProjects')}</span>
-                  <Button size="sm" variant="outline" onClick={() => setLocalChanges((value) => value + 1)}>{t('action.retry')}</Button>
-                </div>
-              ) : null}
-              {state.status === 'ready' && state.items.length === 0 && state.failed === 0 ? (
-                query !== '' ? (
-                  <p className="art-note">{t('empty.noMatch')}</p>
-                ) : type !== undefined ? (
-                  <p className="art-note">{t('empty.typeMatch', { type: t(`type.${type}`) })}</p>
-                ) : (
-                  <Starters t={t} variant={scope.kind} />
-                )
-              ) : null}
-              {state.status === 'ready' && state.items.length > 0 ? (
-                <>
-                  <TileSection t={t} heading={t('gallery.pinned')} views={pinnedViews} pinned={pins} onOpen={onOpen} showProject={scope.kind === 'all'} />
-                  {recentViews.length === 0 ? <p className="art-note">{t('gallery.allPinned')}</p> : <TileSection t={t} heading={t('gallery.recent')} views={recentViews} pinned={pins} onOpen={onOpen} showProject={scope.kind === 'all'} />}
-                  {state.hasMore ? <div className="art-gallery-more"><Button size="sm" variant="outline" onClick={list.more}>{t('gallery.more')}</Button></div> : null}
-                  {state.truncated ? <p className="art-note">{t('gallery.truncated')}</p> : null}
-                </>
-              ) : null}
-            </div>
+          <div role="tabpanel" id={typeId + '-' + (type ?? 'all') + '-panel'} aria-labelledby={typeId + '-' + (type ?? 'all')}>
+            {state.status === 'loading' ? <div className="art-state" role="status"><TextShimmer active>{t('empty.loading')}</TextShimmer></div> : null}
+            {state.status === 'failed' ? (
+              <div className="art-state" role="alert">
+                <p className="art-empty-title">{t(errorKey(state.code))}</p>
+                <Button size="sm" variant="outline" onClick={() => setLocalChanges((value) => value + 1)}>{t('action.retry')}</Button>
+              </div>
+            ) : null}
+            {state.status === 'ready' && state.failed > 0 ? (
+              <div className="art-bar" data-tone="warn" role="status">
+                <span>{t('gallery.failedProjects')}</span>
+                <Button size="sm" variant="outline" onClick={() => setLocalChanges((value) => value + 1)}>{t('action.retry')}</Button>
+              </div>
+            ) : null}
+            {state.status === 'ready' && state.items.length === 0 && state.failed === 0 ? (
+              query !== '' ? (
+                <p className="art-note">{t('empty.noMatch')}</p>
+              ) : type !== undefined ? (
+                <p className="art-note">{t('empty.typeMatch', { type: t(`type.${type}`) })}</p>
+              ) : (
+                <Starters t={t} variant={scope.kind} />
+              )
+            ) : null}
+            {state.status === 'ready' && state.items.length > 0 ? (
+              <>
+                <TileSection t={t} heading={t('gallery.pinned')} views={pinnedViews} pinned={pins} onOpen={onOpen} showProject={scope.kind === 'all'} />
+                {recentViews.length === 0 ? <p className="art-note">{t('gallery.allPinned')}</p> : <TileSection t={t} heading={t('gallery.recent')} views={recentViews} pinned={pins} onOpen={onOpen} showProject={scope.kind === 'all'} />}
+                {state.hasMore ? <div className="art-gallery-more"><Button size="sm" variant="outline" onClick={list.more}>{t('gallery.more')}</Button></div> : null}
+                {state.truncated ? <p className="art-note">{t('gallery.truncated')}</p> : null}
+              </>
+            ) : null}
           </div>
         </div>
-      )}
+      </div>
     </section>
   );
 }

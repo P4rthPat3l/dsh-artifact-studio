@@ -174,7 +174,7 @@ export function selectionQuote(workbook: SheetWorkbook, evaluated: EvaluatedWork
 export const SHEET_TEXT_METRICS = {
   /** The cell font size in pixels at 100%. */
   fontSize: 12,
-  /** The width one character occupies, in pixels, in the design system font. */
+  /** The width one character occupies, in pixels, in the built-in font. */
   characterWidth: 6.6,
   /** The line box height, in pixels. */
   lineHeight: 16,

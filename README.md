@@ -16,7 +16,7 @@ Artifact Studio is a plugin for the DeepSeek Harness Web app. The agent creates 
 - [Artifact types](#artifact-types)
 - [Agent tools](#agent-tools)
 - [Versions and drafts](#versions-and-drafts)
-- [Design systems and briefs](#design-systems-and-briefs)
+- [Tokens and briefs](#tokens-and-briefs)
 - [Storage](#storage)
 - [Editing in the panel](#editing-in-the-panel)
 - [Privacy and security](#privacy-and-security)
@@ -36,7 +36,7 @@ dsh plugin --profile web add dsh-artifact-studio
 
 The npm package may be older than this checkout. The link install below runs the code described here.
 
-Reload the Harness window after the command, and restart DeepSeek Harness if the Artifacts row does not appear. The package ships a bundle patch that adds three plugin entries: the panel and its local route, the fifteen agent tools, and the `artifact-design` skill.
+Reload the Harness window after the command, and restart DeepSeek Harness if the Artifacts row does not appear. The package ships a bundle patch that adds three plugin entries: the panel and its local route, the eleven agent tools, and the `artifact-design` skill.
 
 A local checkout needs a link and a build:
 
@@ -80,13 +80,13 @@ The screenshots use a sample checkout project. Its numbers and names are illustr
 
 A page is one HTML document. It renders in a sandbox with scripts allowed and every network request blocked, so inline every style, script, and image. Preview renders the page and Code edits it. Save or Ctrl/Cmd+S writes a version. A page that declares `<meta name="color-scheme" content="light dark">` follows the Harness dark theme; without the meta it keeps its light colors.
 
-A page write returns warnings for a network URL, a browser storage API, a fixed width over 960 pixels, a missing viewport meta, a literal color or font, and a page that uses no design tokens. Warnings describe the source and do not block the save.
+A page write returns warnings for a network URL, a browser storage API, a fixed width over 960 pixels, a missing viewport meta, a literal color or font, and a page that uses no built-in tokens. Warnings describe the source and do not block the save.
 
 ![A page artifact open in the panel](https://raw.githubusercontent.com/P4rthPat3l/dsh-artifact-studio/master/docs/images/page.png)
 
 ### Documents
 
-A document is Markdown edited in a rich text editor. It autosaves about a second after a change, and formatting controls appear over a selection. The editor and HTML export use the pinned design tokens. Word export uses selected font and color settings without reproducing the HTML layout. Export as Markdown, Word, or HTML, or print it.
+A document is Markdown edited in a rich text editor. It autosaves about a second after a change, and formatting controls appear over a selection. The editor and HTML export use the built-in tokens. Word export uses selected font and color settings without reproducing the HTML layout. Export as Markdown, Word, or HTML, or print it.
 
 ![A document artifact with its toolbar](https://raw.githubusercontent.com/P4rthPat3l/dsh-artifact-studio/master/docs/images/doc.png)
 
@@ -126,12 +126,8 @@ Tools read and write the same files the panel uses. They default to the session'
 | `artifact_preview` | Render a mockup, or one layer at its own size, and return the image to the model. |
 | `artifact_brief` | Read the technical guide for one artifact type, with optional recipe guidance. |
 | `artifact_guide_update` | Save project conventions or a recipe. |
-| `artifact_rebase` | Adopt newer design settings for a page or document. |
-| `design_system_read` | Read the resolved tokens and where they come from. |
-| `design_system_update` | Change tokens or a named system. |
-| `design_system_list` | List named systems, the default, and the catalog revision. |
 
-Fifteen tools are always registered. `artifact_preview` appears only when the profile mounts durable image storage and model routes.
+Eleven tools are always registered. `artifact_preview` appears only when the profile mounts durable image storage and model routes.
 
 ### Custom workflows
 
@@ -144,7 +140,7 @@ To use a personal workflow such as a visual walkthrough, add it as `.agents/skil
 - Every save creates a version. Restoring an old version appends a new one and leaves history intact.
 - Writes use compare-and-set. `artifact_update` and `artifact_sheet_update` take a `baseVersion`, and a stale one is refused, so a save never overwrites a newer version.
 - The store keeps the 50 newest versions and 20 MiB of version history per artifact, then prunes older versions.
-- A page or document version pins its design tokens, system revision, recipe, and page kit when used. Editing text never restyles the artifact. `artifact_rebase` can change the design or recipe and appends a version without changing the content. A design-only rebase keeps the pinned recipe. Mockups and spreadsheets have no pinned snapshot.
+- A page or document version pins its recipe and page kit when used. Editing text never restyles the artifact; pass a new recipe to `artifact_update` to change it. Mockups and spreadsheets have no pinned snapshot.
 - Documents and spreadsheets autosave. Pages and mockups save from the header. A draft lives in window memory, shared by every tab open on that artifact, and does not survive a browser restart.
 - Reload and Back ask to save, discard, or cancel when a draft is pending.
 - When the agent saves a newer version, a clean tab reloads and names it. A tab with unsaved edits shows a conflict bar instead.
@@ -152,27 +148,15 @@ To use a personal workflow such as a visual walkthrough, add it as `.agents/skil
 
 ## Design systems and briefs
 
-A design system is a named set of colors, fonts, spacing, corner radii, and notes. Pages and Documents use it through CSS variables. Each project and the library keep a catalog of named systems.
+Pages and documents take their colors, fonts, type scale, spacing, and radii from one built-in token set, injected as `--artifact-*` CSS variables. The set carries light and dark values; a page follows dark mode only through its `color-scheme` meta. Mockups use literal colors and fonts, so the tokens do not restyle one.
 
-To create or select one in the app, open Artifacts, choose a project or Library in the Scope selector, then select the palette button labeled Design system. Edit the tokens and save. The `Save for <project>` button writes a project system, `Save to library` writes one available to every project, and `Save as new system` creates a named copy from the current tokens. Saving a system already in that scope adds an immutable revision. The `Named system` list selects the system shown in the editor and preview, `Use for new artifacts` makes it the default for that scope, and `Remove project override` drops the project default.
+To brand a single page, define its palette once as page-local custom properties and reference them with `var()`. A brand or style rule that must hold across every artifact belongs in project conventions or in a skill, saved with `artifact_guide_update`. Spreadsheet print uses the built-in tokens around the table and keeps the saved cell styles.
 
-For a new Page or Document, the host uses the design system chosen for that artifact, then the project default, then the library default, then the neutral built-in tokens. The Mockup brief can suggest catalog colors, but a saved Mockup uses the values in its source.
+The tools do not require a skill. Call `artifact_brief` with just the artifact type to get its technical rules, the built-in token values, and the project conventions and user preferences that apply. A recipe is an optional content structure for a Page, Document, or Mockup. Ask the agent to save one with `artifact_guide_update` in the project or with `scope: "library"` to share it across projects. The brief lists saved recipes for its type. Pass a recipe ID to include its rules and relevant earlier artifacts. A workspace recipe replaces a library recipe with the same ID. Spreadsheets accept no recipe.
 
-A saved Page or Document version pins the tokens and system revision it used, plus its recipe and page kit. Editing text does not restyle it. To apply a newer system to an existing Page or Document, open it, choose More > Rebase design, select a system, and choose Save and rebase. The host appends a version and leaves the content unchanged. A design-only rebase keeps the pinned recipe. Mockups and Spreadsheets have no rebase action.
+Conventions are reusable instructions for voice, layout, or content. Ask the agent to save them with `artifact_guide_update` for the project or the library. Project conventions apply in that project, and library conventions apply everywhere. Invalid guide files fail the read and stay on disk for manual repair.
 
-Agents can do the same with `design_system_list`, `design_system_update`, and `design_system_read`. List the target catalog with `design_system_list` and pass its `revision` as `expectedRevision` to `design_system_update`. Pass `createNew: true` to add a system or `systemId` to save a revision. A stale `revision` is refused. Use `makeDefault: true` to set the default for that scope.
-
-For a named system, `artifact_brief` returns its ID, scope, and revision. Pass those back as `systemId`, `systemScope`, and `systemRevision` to create or rebase against exactly that revision. `artifact_read` returns the design pinned to the requested saved Page or Document version.
-
-Tokens become CSS variables that pages and documents inherit, with light and dark values. A page follows dark mode only through its `color-scheme` meta. A Mockup uses literal colors and fonts, so changing the tokens does not restyle it. Mockup and Spreadsheet reads and exports do not use the design catalog. Spreadsheet print uses the neutral tokens around the table and keeps the saved cell styles.
-
-Old singleton `design-system.json` files are ignored. A Page or Document version without a generation snapshot cannot be opened or exported. Existing named systems and pinned versions keep their saved settings. There is no automatic migration.
-
-The tools do not require a skill. Call `artifact_brief` with just the artifact type to get its technical rules and the project conventions, user preferences, and design settings that apply. A recipe is an optional content structure for a Page, Document, or Mockup. Ask the agent to save one with `artifact_guide_update` in the project or with `scope: "library"` to share it across projects. The brief lists saved recipes for its type. Pass a recipe ID to include its rules and relevant earlier artifacts. A workspace recipe replaces a library recipe with the same ID. Spreadsheets accept no recipe.
-
-Conventions are reusable instructions for voice, layout, or content. Ask the agent to save them with `artifact_guide_update` for the project or the library. Project conventions apply in that project, and library conventions apply everywhere. Invalid guide or catalog files fail the read and stay on disk for manual repair.
-
-Pages can opt into the shared kit with `<meta name="artifact-kit" content="1">` and the `ak-` classes it injects. A kit version fixes component definitions. Colors still come from the version's pinned tokens. The packaged [page reference](examples/page-design-system.html) shows the token patterns for a page without the kit.
+Pages can opt into the shared kit with `<meta name="artifact-kit" content="1">` and the `ak-` classes it injects. A kit version fixes component definitions. Colors still come from the built-in tokens. The packaged [page reference](examples/page-design-system.html) shows the token patterns for a page without the kit.
 
 ## Storage
 
@@ -183,7 +167,7 @@ $DSH_HOME/artifacts/
   <scope>/.trash/                    deleted artifacts, kept 7 days
 ```
 
-An artifact directory holds `artifact.json`, `content/`, and `versions/<n>/`. A mockup adds `preview/<sha256>.png` with a JSON summary. Tool exports land in `exports/`. Named design systems live in `<scope>/design-systems/index.json` with immutable `<system id>/<n>.json` revisions.
+An artifact directory holds `artifact.json`, `content/`, and `versions/<n>/`. A mockup adds `preview/<sha256>.png` with a JSON summary. Tool exports land in `exports/`. A page or document version also stores `versions/<n>/generation.json` with its pinned recipe and kit.
 
 A workspace artifact is visible only in its registered workspace. A library artifact is visible in every project. The agent addresses another workspace by `workspaceId`, which must resolve through the workspace registry before any path is built.
 

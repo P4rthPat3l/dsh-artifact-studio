@@ -58,7 +58,7 @@ export interface PageCheckOptions {
 }
 
 /**
- * Find page problems the sandbox, the side panel, or the design system will expose.
+ * Find page problems the sandbox or the side panel will expose.
  * @param content the page HTML.
  * @param options the recipe the artifact follows, when it has one.
  * @returns one message per problem, each starting with its code.
@@ -87,7 +87,7 @@ export function checkPage(content: string, options: PageCheckOptions = {}): stri
     warnings.push('kit-version: the page asks for artifact kit "' + kitVersion + '", which does not exist, so no kit styles load. Use content="' + Object.keys(KITS).join('" or "') + '".');
   }
   if (!content.includes('--artifact-') && kit === undefined) {
-    warnings.push('no-tokens: the page uses no --artifact-* variables, so it ignores the design system.');
+    warnings.push('no-tokens: the page uses no --artifact-* variables, so it ignores the built-in tokens.');
   }
   if (kit !== undefined) {
     const used = new Set([...tags.matchAll(/\bclass\s*=\s*["']([^"']*)["']/gi)].flatMap((match) => (match[1] ?? '').split(/\s+/)).filter((name) => name.startsWith('ak-')));
