@@ -335,7 +335,7 @@ export function composeBrief(input: BriefInput): string {
   if (type === 'doc') parts.push('', DOCUMENT_AUTHORING);
   if (type === 'design') parts.push('', MOCKUP_AUTHORING);
   if (type === 'page' || type === 'doc') {
-    parts.push('', 'Each new page or document version pins its design tokens, system identity, selected recipe, and page kit when used. Ordinary edits preserve that snapshot. Only when the user asks to adopt newer settings, call artifact_rebase with the current baseVersion. A legacy unpinned version stays live; its original theme cannot be recovered.');
+    parts.push('', 'Each new page or document version pins its design tokens, system identity, selected recipe, and page kit when used. Ordinary edits preserve that snapshot. Only when the user asks to adopt newer settings, call artifact_rebase with the current baseVersion.');
   }
   parts.push(
     '',

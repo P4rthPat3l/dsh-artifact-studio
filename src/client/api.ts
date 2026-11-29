@@ -21,7 +21,7 @@ import type { ConnectionService, Translator } from './harness.js';
 const ROUTE = '/artifacts-rpc';
 
 /** A failed route call, carrying the host's stable code. */
-export class ArtifactCallError extends Error {
+class ArtifactCallError extends Error {
   readonly code: string;
 
   readonly details: Record<string, unknown>;
@@ -221,13 +221,12 @@ export const api = {
   selectedDesign: (where: Where, selection: DesignSelection = {}, signal?: AbortSignal) =>
     call('designSystem', { ...fields(where), systemId: selection.systemId, systemScope: selection.systemScope, systemRevision: selection.revision }, isDesign, signal),
   designSystems: (where: Where, signal?: AbortSignal) => call('designSystems', fields(where), isCatalog, signal),
-  saveDesignSystem: (where: Where, tokens: DesignTokens, options?: DesignSaveOptions) =>
+  saveDesignSystem: (where: Where, tokens: DesignTokens, options: DesignSaveOptions) =>
     call('saveDesignSystem', { ...fields(where), tokens, ...options }, isDesign),
   setDesignDefault: (where: Where, systemId: string | null, expectedRevision: number) =>
     call('setDesignDefault', { ...fields(where), systemId, expectedRevision }, isDesign),
   rebase: (where: Where, id: string, baseVersion: number, selection: DesignSelection = {}) =>
     call('rebase', { ...fields(where), id, baseVersion, systemId: selection.systemId, systemScope: selection.systemScope, systemRevision: selection.revision }, hasManifest),
-  clearDesignSystem: (workspaceId: string) => call('clearDesignSystem', { workspaceId, scope: 'workspace' }, isDesign),
 };
 
 /**

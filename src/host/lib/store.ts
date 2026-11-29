@@ -20,7 +20,7 @@ export interface StoreLimits {
   readonly maxScan: number;
 }
 
-export const DEFAULT_LIMITS: StoreLimits = {
+const DEFAULT_LIMITS: StoreLimits = {
   maxContentBytes: 2 * 1024 * 1024,
   maxVersions: 50,
   maxVersionsBytes: 20 * 1024 * 1024,
@@ -90,7 +90,7 @@ export function hashOf(text: string): string {
  * @param scope the scope.
  * @returns the id.
  */
-export function newId(scope: Scope): string {
+function newId(scope: Scope): string {
   const alphabet = 'abcdefghijklmnopqrstuvwxyz0123456789';
   const bytes = randomBytes(16);
   let suffix = '';
@@ -103,7 +103,7 @@ export function newId(scope: Scope): string {
  * @param raw the title.
  * @returns the clean title.
  */
-export function cleanTitle(raw: string): string {
+function cleanTitle(raw: string): string {
   const title = raw.replace(/\s+/g, ' ').trim();
   if (title.length === 0 || title.length > MAX_TITLE) {
     throw new ArtifactError('artifact/bad-request', `The title must be 1 to ${MAX_TITLE} characters.`, {
@@ -431,8 +431,11 @@ export class ArtifactStore {
     return value;
   }
 
-  private async savedGeneration(root: ScopeRoot, dir: string, meta: VersionEntry | Manifest): Promise<Generation | undefined> {
-    if (meta.generation === undefined) return undefined;
+  private async savedGeneration(root: ScopeRoot, dir: string, meta: VersionEntry | Manifest, type: ArtifactType): Promise<Generation | undefined> {
+    if (meta.generation === undefined) {
+      if (type === 'page' || type === 'doc') throw new ArtifactError('artifact/corrupt', 'The saved version has no generation snapshot.');
+      return undefined;
+    }
     const file = path.join(dir, 'versions', String(meta.version), 'generation.json');
     await assertPlainPath(root.root, file);
     if (!(await assertPlainFile(file))) throw new ArtifactError('artifact/corrupt', 'The pinned generation snapshot is missing.');
@@ -471,7 +474,7 @@ export class ArtifactStore {
     await assertPlainPath(root.root, path.join(dir, 'content', manifest.contentFile));
     const content = await this.readContent(dir, manifest, version);
     if (hashOf(content) !== meta.contentHash) throw new ArtifactError('artifact/corrupt', 'The saved content does not match its hash.');
-    const generation = await this.savedGeneration(root, dir, meta);
+    const generation = await this.savedGeneration(root, dir, meta, manifest.type);
     return { manifest, content, version: selected, ...(generation === undefined ? {} : { generation }) };
   }
 
@@ -504,7 +507,7 @@ export class ArtifactStore {
         content = input.edits === undefined ? existing : applyEdits(existing, input.edits);
       }
       const base = input.recipe === undefined ? current : { ...current, recipe: input.recipe };
-      const generation = input.generation ?? await this.savedGeneration(root, dir, current);
+      const generation = input.generation ?? await this.savedGeneration(root, dir, current, current.type);
       return this.write(root.root, dir, base, content, title, input.source, generation);
     });
   }
@@ -524,7 +527,6 @@ export class ArtifactStore {
     version: number,
     source: VersionSource,
     baseVersion?: number,
-    legacyGeneration?: Generation,
   ): Promise<Manifest> {
     const dir = await artifactDir(root, id);
     return withWriteLock(root.root, dir, async () => {
@@ -542,7 +544,7 @@ export class ArtifactStore {
       const meta = await this.versionMeta(root, dir, version);
       const content = await this.readContent(dir, current, version);
       if (hashOf(content) !== meta.contentHash) throw new ArtifactError('artifact/corrupt', 'The restored content does not match its hash.');
-      const generation = await this.savedGeneration(root, dir, meta) ?? legacyGeneration;
+      const generation = await this.savedGeneration(root, dir, meta, current.type);
       const base = { ...current };
       if (generation) {
         if (generation.recipe) base.recipe = generation.recipe.id;

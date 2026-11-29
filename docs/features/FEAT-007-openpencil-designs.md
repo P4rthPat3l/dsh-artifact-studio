@@ -1253,6 +1253,8 @@ pnpm links only declared packages into `node_modules`. The worker imported `@ope
 **Then** the agent uses `design` without selecting a skill or recipe
 **And** a design write that fails for a reason other than its source is reported to the user. The agent switches formats only if the user asks.
 
+The Mockup brief can suggest colors from the catalog. Saved Mockup reads and exports use the authored JSX and do not load the catalog.
+
 ### AC-069: A selected layer exports as its own PNG or SVG
 
 **Given** a mockup with more than one top-level frame and one layer selected on the canvas

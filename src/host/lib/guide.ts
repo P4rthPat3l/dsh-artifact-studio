@@ -2,7 +2,7 @@
  * Guides: the conventions a user or a project keeps for every artifact, plus
  * their own recipes. The library guide holds the user's preferences across
  * projects; a workspace guide holds one project's conventions. Both live in
- * guide.json beside design-system.json in their scope root.
+ * guide.json in their scope root.
  */
 
 import fs from 'node:fs/promises';

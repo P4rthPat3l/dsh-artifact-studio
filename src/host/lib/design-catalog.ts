@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomBytes } from 'node:crypto';
 import { DEFAULT_TOKENS, DIGEST_PATTERN, SYSTEM_ID_PATTERN, isDesignSystemRef, tokensToCss } from '../../contract.js';
 import type { DesignCatalog, DesignSaveOptions, DesignSelection, DesignSystemRef, DesignTokens, ResolvedDesignSystem } from '../../contract.js';
-import { mergeTokens, readScopeTokens } from './design-system.js';
+import { mergeTokens } from './design-system.js';
 import { ArtifactError } from './errors.js';
 import { assertPlainPath, withWriteLock, writeAtomic } from './fsutil.js';
 import { assertPlainFile } from './paths.js';
@@ -75,8 +75,6 @@ export async function resolveSystem(workspace: ScopeRoot | undefined, library: S
     const catalog = await index(root);
     const found = catalog.systems.find(s => s.id === catalog.defaultId);
     if (found) return { ...await revision(root, found), catalogRevision: catalog.revision };
-    const legacy = await readScopeTokens(root);
-    if (legacy) return { tokens: legacy, source: root.scope, css: tokensToCss(legacy), catalogRevision: catalog.revision };
   }
   return { tokens: DEFAULT_TOKENS, source: 'default', css: tokensToCss(DEFAULT_TOKENS) };
 }

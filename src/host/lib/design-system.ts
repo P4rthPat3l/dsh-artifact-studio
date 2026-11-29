@@ -1,13 +1,6 @@
-import fs from 'node:fs/promises';
-import path from 'node:path';
-import { COLOR_ROLES, DEFAULT_TOKENS, tokensToCss } from '../../contract.js';
-import type { DesignTokens, ResolvedDesignSystem, Scope, TokenColors } from '../../contract.js';
+import { COLOR_ROLES } from '../../contract.js';
+import type { DesignTokens, TokenColors } from '../../contract.js';
 import { ArtifactError } from './errors.js';
-import { assertWithin, withLock, writeAtomic } from './fsutil.js';
-import { assertPlainFile } from './paths.js';
-import type { ScopeRoot } from './paths.js';
-
-const FILE = 'design-system.json';
 
 /**
  * Values reach a `<style>` block, so only characters that cannot close a
@@ -122,93 +115,4 @@ export function mergeTokens(base: DesignTokens, patch: unknown): DesignTokens {
     },
     notes,
   };
-}
-
-/**
- * Read the token file of one scope root.
- * @param root the scope root.
- * @returns the tokens, or undefined when the scope has none or the file is invalid.
- */
-export async function readScopeTokens(root: ScopeRoot): Promise<DesignTokens | undefined> {
-  const file = path.join(root.root, FILE);
-  if (!(await assertPlainFile(file))) return undefined;
-  try {
-    const stored: unknown = JSON.parse(await fs.readFile(file, 'utf8'));
-    if (!isObject(stored)) return undefined;
-    const upgraded = { ...stored };
-    for (const set of ['colors', 'colorsDark'] as const) {
-      const defaults = DEFAULT_TOKENS[set];
-      const colors = stored[set];
-      if (!isObject(colors)) continue;
-      // Legacy brands must not inherit rust actions or warm backgrounds from the new default.
-      upgraded[set] = {
-        background: colors.surface ?? defaults.surface,
-        raised: colors.surface ?? defaults.surface,
-        border: colors.muted ?? defaults.muted,
-        control: colors.muted ?? defaults.muted,
-        action: colors.primary ?? defaults.primary,
-        actionText: colors.surface ?? defaults.surface,
-        focus: colors.primary ?? defaults.primary,
-        ...colors,
-      };
-    }
-    return mergeTokens(DEFAULT_TOKENS, upgraded);
-  } catch (error) {
-    if (error instanceof SyntaxError || error instanceof ArtifactError) return undefined;
-    throw error;
-  }
-}
-
-/**
- * Resolve tokens workspace first, then library, then the built-in default.
- * @param workspace the workspace root, when the caller has one.
- * @param library the library root.
- * @returns the tokens, their source, and the CSS rule.
- */
-export async function resolveDesignSystem(
-  workspace: ScopeRoot | undefined,
-  library: ScopeRoot,
-): Promise<ResolvedDesignSystem> {
-  const own = workspace === undefined ? undefined : await readScopeTokens(workspace);
-  if (own !== undefined) return { tokens: own, source: 'workspace', css: tokensToCss(own) };
-  const shared = await readScopeTokens(library);
-  if (shared !== undefined) return { tokens: shared, source: 'library', css: tokensToCss(shared) };
-  return { tokens: DEFAULT_TOKENS, source: 'default', css: tokensToCss(DEFAULT_TOKENS) };
-}
-
-/**
- * Save tokens at one scope, merging a partial patch onto what that scope
- * currently resolves to.
- * @param target the scope root to write.
- * @param library the library root, for the base of a new workspace override.
- * @param patch partial or full tokens.
- * @returns the saved tokens and their scope.
- */
-export async function saveDesignSystem(
-  target: ScopeRoot,
-  library: ScopeRoot,
-  patch: unknown,
-): Promise<{ tokens: DesignTokens; scope: Scope }> {
-  const file = path.join(target.root, FILE);
-  return withLock(file, async () => {
-    // Read inside the lock, so a UI save and a tool save cannot interleave.
-    const base = (await resolveDesignSystem(target.scope === 'workspace' ? target : undefined, library)).tokens;
-    const tokens = mergeTokens(base, patch);
-    await assertWithin(target.root, file);
-    await assertPlainFile(file);
-    await writeAtomic(file, `${JSON.stringify(tokens, null, 2)}\n`);
-    return { tokens, scope: target.scope };
-  });
-}
-
-/**
- * Remove a workspace override so the workspace inherits the library again.
- * @param workspace the workspace root.
- */
-export async function clearWorkspaceDesignSystem(workspace: ScopeRoot): Promise<void> {
-  const file = path.join(workspace.root, FILE);
-  await withLock(file, async () => {
-    await assertWithin(workspace.root, file);
-    if (await assertPlainFile(file)) await fs.rm(file);
-  });
 }

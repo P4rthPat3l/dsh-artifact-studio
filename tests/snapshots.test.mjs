@@ -48,11 +48,11 @@ test('SNAP-AC-003: changing default affects only new artifacts', async t => {
 
 test('SNAP-AC-004: ordinary edits retain pinned settings and recipe definition', async t => {
   const {svc} = await fixture(t);
-  await svc.saveDesignSystem(A,{colors:{primary:'#112233'}});
+  await svc.saveDesignSystem(A,{colors:{primary:'#112233'}},{createNew:true,expectedRevision:0,makeDefault:true});
   await svc.saveGuide(A,{recipe:{id:'handoff',name:'Team handoff',types:['page'],purpose:'Hand over an open project.'}});
   const first=await svc.create(A,{type:'page',title:'First',content:page,recipe:'handoff',source});
   const before=await svc.read(A,first.id);
-  await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}});
+  await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}},{createNew:true,expectedRevision:1,makeDefault:true});
   await svc.saveGuide(A,{recipe:{id:'handoff',name:'Replacement',types:['page'],purpose:'Changed',sections:[],rules:[]}});
   await svc.update(A,first.id,{baseVersion:1,content:page+'<p>Edit</p>',source});
   const after=await svc.read(A,first.id);
@@ -84,9 +84,9 @@ test('SNAP-AC-006: stale catalog saves cannot replace accepted revisions', async
 
 test('SNAP-AC-007: export and print resolve the selected frozen version', async t => {
   const {svc}=await fixture(t);
-  await svc.saveDesignSystem(A,{colors:{primary:'#112233'}});
+  await svc.saveDesignSystem(A,{colors:{primary:'#112233'}},{createNew:true,expectedRevision:0,makeDefault:true});
   const created=await svc.create(A,{type:'page',title:'First',content:page,source});
-  await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}});
+  await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}},{createNew:true,expectedRevision:1,makeDefault:true});
   await svc.rebase(A,created.id,{baseVersion:1,source});
   assert.match((await svc.printable(A,created.id,1)).html,/--artifact-color-primary: #112233/);
   const exported=await svc.export(A,created.id,'html',1);
@@ -98,7 +98,7 @@ test('SNAP-AC-009: restore copies content and generation from its source version
   const {svc}=await fixture(t);
   const created=await svc.create(A,{type:'page',title:'First',content:page,source});
   const original=await svc.read(A,created.id);
-  await svc.saveDesignSystem(A,{colors:{primary:'#abcdef'}});
+  await svc.saveDesignSystem(A,{colors:{primary:'#abcdef'}},{createNew:true,expectedRevision:0,makeDefault:true});
   await svc.rebase(A,created.id,{baseVersion:1,source});
   await svc.restore(A,created.id,1,source,2);
   const restored=await svc.read(A,created.id);
@@ -107,19 +107,12 @@ test('SNAP-AC-009: restore copies content and generation from its source version
   assert.equal(restored.manifest.source.restoredFrom,1);
 });
 
-test('SNAP-AC-010: legacy reads remain live and editing pins only the new version', async t => {
-  const {svc,dir}=await fixture(t);
-  const root=await svc.root(A);
-  const created=await svc.store.create(root,{type:'page',title:'Legacy',content:page,source});
-  const meta=path.join(dir(created.id),'versions/1/meta.json');
-  const old=await fs.readFile(meta,'utf8');
-  assert.equal((await svc.read(A,created.id)).generation,undefined);
-  await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}});
-  assert.equal((await svc.read(A,created.id)).design.colors.primary,'#aabbcc');
-  assert.equal(await fs.readFile(meta,'utf8'),old);
-  await svc.update(A,created.id,{baseVersion:1,content:page+'<p>Next</p>',source});
-  assert.ok((await svc.read(A,created.id)).generation);
-  assert.equal((await svc.read(A,created.id,1)).generation,undefined);
+test('SNAP-AC-010: a Page without a generation snapshot is refused', async t => {
+  const {svc}=await fixture(t);
+  const created=await svc.store.create(await svc.root(A),{type:'page',title:'Unpinned',content:page,source});
+  await rejectsCode(svc.read(A,created.id),'artifact/corrupt');
+  await rejectsCode(svc.export(A,created.id,'html'),'artifact/corrupt');
+  await rejectsCode(svc.update(A,created.id,{baseVersion:1,content:page,source}),'artifact/corrupt');
 });
 
 test('SNAP-AC-011: corrupt or missing pinned generation never falls back', async t => {
@@ -276,10 +269,6 @@ test('SNAP-AC-016: unsupported catalog and generation schemas fail explicitly', 
   await fs.writeFile(manifestFile,JSON.stringify({...manifest,generation:summary}));
   await fs.writeFile(generationFile,text);
   await rejectsCode(svc.read(A,created.id),'artifact/corrupt');
-  const legacy=await svc.store.create(root,{type:'page',title:'Older',content:page,source});
-  const payload=await svc.read(A,legacy.id);
-  assert.equal(payload.generation,undefined);
-  assert.equal(payload.content,page);
 });
 
 test('SNAP-AC-007: a pinned version renders after its named catalog entry is gone', async t => {
@@ -295,19 +284,6 @@ test('SNAP-AC-007: a pinned version renders after its named catalog entry is gon
   const exported=await svc.export(A,created.id,'html',1);
   assert.match(Buffer.from(exported.data,'base64').toString(),/--artifact-color-primary: #112233/);
   assert.notEqual((await svc.designSystem(A)).tokens.colors.primary,'#112233');
-});
-
-test('SNAP-AC-010: adopting a legacy system leaves the singleton bytes untouched', async t => {
-  const {svc}=await fixture(t);
-  const legacy=await svc.saveDesignSystem(A,{name:'Legacy Brand',colors:{primary:'#123456'}});
-  assert.equal(legacy.scope,'workspace');
-  const file=path.join((await svc.root(A)).root,'design-system.json');
-  const bytes=await fs.readFile(file,'utf8');
-  const adopted=await svc.saveDesignSystem(A,{},{createNew:true,expectedRevision:0});
-  assert.equal(adopted.system.name,'Legacy Brand');
-  assert.equal(adopted.tokens.colors.primary,'#123456');
-  assert.equal(await fs.readFile(file,'utf8'),bytes);
-  assert.equal((await svc.designSystem(A)).tokens.colors.primary,'#123456');
 });
 
 test('SNAP-AC-006: stale catalog writes and an owned lock both fail closed', async t => {

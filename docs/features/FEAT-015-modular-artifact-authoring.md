@@ -1,46 +1,32 @@
 # Modular artifact authoring
 
-Status: in progress
+Status: implemented. Live settings editor and full client suite not yet verified.
 
 ## Outcome and scope
 
-Artifact Studio provides a technical brief for Pages, Documents, Spreadsheets, and Mockups. Users can add their own task workflows and visual preferences without choosing any to get started.
+Pages, Documents, Spreadsheets, and Mockups each have a self-contained technical brief. Users can bring their own workflows, recipes, and design systems. The core tools require none of them.
 
-The authoring and workflow slices leave stored data, the browser editor, and the catalog unchanged. No migration or compatibility mode is planned for removed defaults or legacy settings. Do not modify existing profiles as part of this work.
+The bundle registers only the short `artifact-design` skill. Harness discovers user and project skills. The plugin ships no recipes. It adds no compatibility pack, aliases, or migration for removed defaults.
 
 ## Rules
 
-1. A call to `artifact_brief` with only an artifact type returns that type’s technical guidance and applicable settings. The core tools do not require the skill service.
-2. Recipes describe content structure. A supported type can use one explicitly or omit it. Spreadsheets still reject recipe IDs.
-3. A Page can use its own styles with the injected variables. Only its source can opt into the kit. Recipe checks still report missing sections, regardless of the kit.
-4. Creates, version-checked edits, and exports continue to use the shared artifact service. An ordinary edit does not change the saved design settings.
-5. The bundle registers only the core `artifact-design` skill and ships no recipes. The Harness discovers user and project skills. A workspace recipe replaces the entire library recipe with the same ID. If there are no compatible saved recipes, the brief omits the recipe menu.
+1. Call `artifact_brief` with the type. It returns the format manual and lists only compatible saved recipes, if any. A workspace recipe replaces the entire library definition with the same ID. Spreadsheets reject recipe IDs.
+2. A Page can use the injected variables with its own CSS. Only the source can opt into the kit. Recipe section checks work with or without the kit.
+3. Design settings live only in the named catalog. Saves require a catalog revision and either `createNew` or `systemId`. Clearing a workspace default changes the pointer, not its saved revisions. New Pages and Documents use the explicit choice, workspace default, library default, or neutral built-in tokens in that order.
+4. A named selection in a brief includes its ID, scope, and revision. Pass those values to create or rebase to apply the exact revision. A Page or Document read reports the settings for the requested saved version. Ordinary edits do not adopt live tokens. Rebase changes the design, recipe, or both as requested and leaves content unchanged.
+5. Old singleton design files are ignored. A missing Page or Document generation snapshot causes an error instead of a fallback. Existing named revisions and pinned snapshots are not rewritten.
+6. Mockup and Spreadsheet reads and exports do not depend on the design catalog. Spreadsheet print uses neutral page styling and keeps the workbook cell styles.
 
-## Flow
+## Where it lives
 
-1. The user asks for one of the four types. The agent calls `artifact_brief` with that type.
-2. The brief returns the format manual and lists compatible recipes when any are available. If the user or workflow selects a recipe, the agent can load its details.
-3. The agent creates the artifact and reports warnings. A subsequent edit reads the saved version and supplies its version number.
+- [brief.ts](<../../src/host/lib/brief.ts>) owns format guidance. [tools.ts](<../../src/host/lib/tools.ts>) exposes the selected and saved design context.
+- [guide.ts](<../../src/host/lib/guide.ts>) resolves optional recipes. [skill-plugin.ts](<../../src/host/skill-plugin.ts>) registers only the core skill.
+- [design-catalog.ts](<../../src/host/lib/design-catalog.ts>) owns named systems and defaults. [service.ts](<../../src/host/lib/service.ts>) decides when to pin or rebase. [store.ts](<../../src/host/lib/store.ts>) validates saved versions.
 
-## Approach
+## Checks
 
-Follow the existing authoring path in [brief.ts](<../../src/host/lib/brief.ts>), the tool entry points in [tools.ts](<../../src/host/lib/tools.ts>), and Page diagnostics in [checks.ts](<../../src/host/lib/checks.ts>). Keep Harness skill registration separate from the core tools. Use the existing scoped guides and catalog rather than adding a loader.
+Build, typecheck, and lint passed. The focused host, generation, snapshot, design-system, Page reference, Mockup, Spreadsheet, and package suites passed 181 tests. These cover a Page created and exported without optional settings, exact revision selection across a catalog change, rebase with a removed recipe, and Mockup and Spreadsheet outputs with an invalid catalog.
 
-## Decisions
+For the live editor check, save the inherited style as a workspace system, save a new revision, and clear the default. Confirm the workspace inherits again and that an already open Page keeps its pinned style. Run the full client suite on a machine that can handle it.
 
-- Keep technical instructions in the brief. The `artifact-design` skill can point to it, but the tools do not need that skill to explain their use.
-- Keep the versioned Page kit as an opt-in feature. Do not add a flag to retain recipe-first briefs or required kit warnings.
-- Remove personal defaults without a compatibility pack or legacy ID aliases. Keep current artifact formats and pinned snapshots unless a later slice has a specific reason to change them.
-
-## Risks and checks
-
-- The live baseline call `artifact_brief` with `type: page` and `scope: library` returned `recipe: null`, a recipe menu, and no Page authoring guide. The same call for `sheet` returned workbook instructions. Test both through the actual tool handlers after the change.
-- A recipe could accidentally activate the kit or stop checking its required sections. Test a kit-free Page with and without a recipe, and retain the declared-kit and missing-section tests.
-- Tests use disposable artifact roots rather than the running profile. Run typecheck, lint, and the focused generation, host, Page reference, snapshot, design, and sheet suites after compiling.
-
-## Build order
-
-1. Done in this branch: make authoring briefs usable without a recipe or skill. The focused tests verify a Page from brief through create, edit, and HTML export with no kit or named system. This supersedes the recipe-menu-only brief described in FEAT-002.
-2. Done in this branch: remove personal skills and recipes from the bundle. Users add workflows through Harness skills and recipes through scoped guides. No removed recipe IDs resolve unless a user defines them.
-3. Show exact design revisions in the agent flow and isolate reads and exports that do not use them. Remove the legacy singleton settings path rather than carrying both formats.
-4. Add single-revision design import and export when there is a concrete external design system to test.
+Design-system file interchange is outside this implementation. Add a single-revision import and export only when there is a concrete external format and fixture to test.

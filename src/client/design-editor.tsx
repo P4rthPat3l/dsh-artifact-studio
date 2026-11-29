@@ -83,7 +83,7 @@ export function DesignEditor({ t, workspaceId, workspaceTitle }: DesignEditorPro
       const list = scope === where.scope ? catalog : await api.designSystems(target);
       if (list === null) return;
       const systemId = !copy && resolved.system?.scope === scope ? resolved.system.id : undefined;
-      const options = copy || systemId ? { systemId, createNew: systemId === undefined, expectedRevision: list.revision } : undefined;
+      const options = { systemId, createNew: systemId === undefined, expectedRevision: list.revision, makeDefault: !copy && systemId === undefined };
       const value = await api.saveDesignSystem(target, tokens, options);
       if (scope === where.scope) {
         setResolved(value); setTokens(value.tokens); setSelected(value.system?.id ?? '');
@@ -99,12 +99,15 @@ export function DesignEditor({ t, workspaceId, workspaceTitle }: DesignEditorPro
   };
 
   const clear = async () => {
-    if (workspaceId === null) return;
+    if (!catalog) return;
     setBusy(true);
     try {
-      const value = await api.clearDesignSystem(workspaceId);
+      const value = await api.setDesignDefault(where, null, catalog.revision);
       setResolved(value);
       setTokens(value.tokens);
+      setSelected('');
+      setCatalog(await api.designSystems(where));
+      setMessage(null);
     } catch (error) {
       setMessage(t(errorKey(codeOf(error))));
     } finally {
@@ -148,7 +151,7 @@ export function DesignEditor({ t, workspaceId, workspaceTitle }: DesignEditorPro
       {resolved.system ? <p className="art-note">{t('design.revision', { name: resolved.system.name, revision: resolved.system.revision })}</p> : null}
       {message ? <p role="alert" className="art-note">{message}</p> : null}
       <div className="art-design-actions">
-        <Button size="sm" disabled={busy || !catalog} onClick={() => void saveTo(where.scope, true)}>{t('design.copy')}</Button>
+        <Button size="sm" disabled={busy || !catalog} data-testid="artifacts-design-copy" onClick={() => void saveTo(where.scope, true)}>{t('design.copy')}</Button>
         {resolved.system?.scope === where.scope ? <Button size="sm" disabled={busy || dirty || catalog?.defaultId === resolved.system.id} onClick={() => void makeDefault()}>{t('design.useDefault')}</Button> : null}
         <Button size="sm" disabled={busy} onClick={() => void reloadCatalog()}>{t('design.catalogReload')}</Button>
         {dirty ? <Button size="sm" disabled={busy} onClick={() => { setTokens(resolved.tokens); setMessage(null); }}>{t('design.discardEdits')}</Button> : null}
@@ -253,15 +256,15 @@ export function DesignEditor({ t, workspaceId, workspaceTitle }: DesignEditorPro
       </fieldset>
       <div className="art-design-actions">
         {workspaceId === null ? null : (
-          <Button size="sm" variant="primary" disabled={busy} onClick={() => void saveTo('workspace')}>
+          <Button size="sm" variant="primary" disabled={busy} data-testid="artifacts-design-save-workspace" onClick={() => void saveTo('workspace')}>
             {workspaceTitle === undefined ? t('design.saveWorkspace') : t('design.saveWorkspaceNamed', { name: workspaceTitle })}
           </Button>
         )}
-        <Button size="sm" variant={workspaceId === null ? 'primary' : 'outline'} disabled={busy} onClick={() => void saveTo('library')}>
+        <Button size="sm" variant={workspaceId === null ? 'primary' : 'outline'} disabled={busy} data-testid="artifacts-design-save-library" onClick={() => void saveTo('library')}>
           {t('design.saveLibrary')}
         </Button>
-        {resolved.source === 'workspace' && workspaceId !== null ? (
-          <Button size="sm" variant="outline" disabled={busy} onClick={() => void clear()}>
+        {catalog?.defaultId != null && workspaceId !== null ? (
+          <Button size="sm" variant="outline" disabled={busy || dirty} data-testid="artifacts-design-clear-default" onClick={() => void clear()}>
             {t('design.clear')}
           </Button>
         ) : null}

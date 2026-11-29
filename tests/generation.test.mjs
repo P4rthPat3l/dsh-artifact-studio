@@ -302,7 +302,7 @@ test('GEN-AC-014: the brief for a mockup carries literal token values', async ()
 
 test('GEN-AC-015: library briefs and renders do not depend on the calling workspace', async () => {
   const svc = service();
-  await svc.saveDesignSystem({ workspaceId: 'ws-a' }, { name: 'Project A brand' });
+  await svc.saveDesignSystem({ workspaceId: 'ws-a' }, { name: 'Project A brand' }, {createNew:true,expectedRevision:0,makeDefault:true});
   const a = await toolsFor('ses-a', svc).run('artifact_brief', { scope: 'library', type: 'page' });
   const b = await toolsFor('ses-b', svc).run('artifact_brief', { scope: 'library', type: 'page' });
   assert.equal(a.brief, b.brief);

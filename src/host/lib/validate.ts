@@ -142,23 +142,19 @@ export function optionalEdits(fields: Fields): TextEdit[] | undefined {
   });
 }
 
-export function optionalBoolean(fields: Fields, key: string): boolean | undefined {
+function optionalBoolean(fields: Fields, key: string): boolean | undefined {
   const value = fields[key];
   if (value === undefined) return undefined;
   if (typeof value !== 'boolean') throw new ArtifactError('artifact/bad-request', key + ' must be a boolean.');
   return value;
 }
-export function designSelection(fields: Fields): DesignSelection {
-  return { systemId: optionalString(fields, 'systemId'),
-    systemScope: optionalEnum(fields, 'systemScope', SCOPES, 'artifact/unknown-scope'),
-    revision: optionalInteger(fields, 'systemRevision') };
-}
-export function designSaveOptions(fields: Fields): DesignSaveOptions | undefined {
+export function designSelection(fields: Fields): DesignSelection | undefined {
   const systemId = optionalString(fields, 'systemId');
-  const expectedRevision = optionalInteger(fields, 'expectedRevision');
-  const createNew = optionalBoolean(fields, 'createNew');
-  const makeDefault = optionalBoolean(fields, 'makeDefault');
-  if (systemId === undefined && expectedRevision === undefined && createNew === undefined && makeDefault === undefined) return undefined;
-  if (expectedRevision === undefined) throw new ArtifactError('artifact/bad-request', 'Named system saves require expectedRevision from design_system_list.');
-  return { systemId, expectedRevision, createNew, makeDefault };
+  const systemScope = optionalEnum(fields, 'systemScope', SCOPES, 'artifact/unknown-scope');
+  const revision = optionalInteger(fields, 'systemRevision');
+  return systemId === undefined && systemScope === undefined && revision === undefined ? undefined : { systemId, systemScope, revision };
+}
+export function designSaveOptions(fields: Fields): DesignSaveOptions {
+  return { systemId: optionalString(fields, 'systemId'), expectedRevision: requiredInteger(fields, 'expectedRevision'),
+    createNew: optionalBoolean(fields, 'createNew'), makeDefault: optionalBoolean(fields, 'makeDefault') };
 }

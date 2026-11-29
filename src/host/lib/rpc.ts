@@ -19,7 +19,7 @@ import {
 import type { Fields } from './validate.js';
 
 /** Every endpoint the route serves. */
-export const ENDPOINTS = [
+const ENDPOINTS = [
   'list',
   'get',
   'create',
@@ -32,7 +32,6 @@ export const ENDPOINTS = [
   'printable',
   'designSystem',
   'saveDesignSystem',
-  'clearDesignSystem',
   'preview',
   'designSystems',
   'setDesignDefault',
@@ -128,8 +127,6 @@ async function dispatch(service: ArtifactService, endpoint: Endpoint, fields: Fi
       return service.designSystem(target, designSelection(fields));
     case 'saveDesignSystem':
       return service.saveDesignSystem(target, fields.tokens, designSaveOptions(fields));
-    case 'clearDesignSystem':
-      return service.clearWorkspaceDesignSystem(target);
     case 'designSystems':
       return service.listDesignSystems(target);
     case 'setDesignDefault':

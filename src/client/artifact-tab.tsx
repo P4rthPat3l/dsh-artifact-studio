@@ -734,7 +734,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               />
               <span className="art-meta-dot" aria-hidden="true">·</span>
               <span className="art-save-status" data-tone={tone} aria-live="polite">{status}</span>
-              {type === 'design' || type === 'sheet' ? null : <span className="art-generation" title={selectedPayload.generation?.system ? t('design.revision', { name: selectedPayload.generation.system.name, revision: selectedPayload.generation.system.revision }) : undefined}> · {t(selectedPayload.generation ? 'generation.pinned' : 'generation.legacy')}</span>}
+              {type === 'design' || type === 'sheet' ? null : <span className="art-generation" title={selectedPayload.generation?.system ? t('design.revision', { name: selectedPayload.generation.system.name, revision: selectedPayload.generation.system.revision }) : undefined}> · {t('generation.pinned')}</span>}
             </div>
           </div>
         </div>

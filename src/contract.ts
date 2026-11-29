@@ -322,20 +322,20 @@ export const DEFAULT_TOKENS: DesignTokens = {
   schemaVersion: 1,
   name: 'Default',
   colors: {
-    primary: '#8c3e25', accent: '#b85c3b', surface: '#fffdf8', text: '#211f1b', muted: '#6c655b',
-    background: '#f3efe7', raised: '#ebe4d7', border: '#d8cfbf', control: '#8a7c68',
-    action: '#8c3e25', actionText: '#fffdf8', focus: '#2f5f7a',
-    success: '#2f6b4f', warning: '#855714', danger: '#923b3b',
+    primary: '#284c79', accent: '#3f6797', surface: '#ffffff', text: '#1f2328', muted: '#505861',
+    background: '#f6f7f8', raised: '#e9edf0', border: '#ccd2d8', control: '#737e89',
+    action: '#284c79', actionText: '#ffffff', focus: '#3467a0',
+    success: '#245a40', warning: '#77500e', danger: '#8c3434',
   },
   colorsDark: {
-    primary: '#f0a888', accent: '#e08a66', surface: '#201c17', text: '#f3eee5', muted: '#b9b0a2',
-    background: '#171411', raised: '#29241d', border: '#3b342b', control: '#8f806c',
-    action: '#e08a66', actionText: '#171411', focus: '#8fc7e0',
+    primary: '#a8c8f4', accent: '#86aee5', surface: '#202428', text: '#f1f3f5', muted: '#b7c0c8',
+    background: '#171a1d', raised: '#2b3036', border: '#434b54', control: '#8995a0',
+    action: '#a8c8f4', actionText: '#171a1d', focus: '#9ac3f1',
     success: '#8fc9a7', warning: '#e0b66f', danger: '#e59a9a',
   },
   typography: {
     fontFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
-    displayFamily: 'ui-serif, "Iowan Old Style", Charter, Georgia, serif',
+    displayFamily: 'system-ui, -apple-system, "Segoe UI", Roboto, sans-serif',
     monoFamily: 'ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace',
     scale: [12, 14, 16, 20, 24, 32, 40],
   },
@@ -409,7 +409,7 @@ export interface DesignSelection {
 }
 export interface DesignSaveOptions {
   systemId?: string;
-  expectedRevision?: number;
+  expectedRevision: number;
   createNew?: boolean;
   makeDefault?: boolean;
 }

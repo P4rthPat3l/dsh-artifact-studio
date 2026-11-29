@@ -4,7 +4,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { COLOR_ROLES, DEFAULT_TOKENS, tokensToCss, tokenVariables } from '../dist/contract.js';
-import { mergeTokens, resolveDesignSystem, saveDesignSystem } from '../dist/host/lib/design-system.js';
+import { mergeTokens } from '../dist/host/lib/design-system.js';
+import { resolveSystem, saveSystem, listSystems } from '../dist/host/lib/design-catalog.js';
 
 const originalRoles = ['primary', 'accent', 'surface', 'text', 'muted'];
 const addedRoles = COLOR_ROLES.filter((role) => !originalRoles.includes(role));
@@ -35,8 +36,8 @@ test('DS-AC-001: semantic colors survive both CSS emitters and scoped save/read'
   await withScopes(async ({ library, workspace }) => {
     const colors = Object.fromEntries(addedRoles.map((role) => [role, '#123456']));
     const colorsDark = Object.fromEntries(addedRoles.map((role) => [role, '#abcdef']));
-    await saveDesignSystem(workspace, library, { colors, colorsDark });
-    const read = await resolveDesignSystem(workspace, library);
+    await saveSystem(workspace, DEFAULT_TOKENS, { colors, colorsDark }, { createNew: true, expectedRevision: 0, makeDefault: true });
+    const read = await resolveSystem(workspace, library);
     assert.equal(read.source, 'workspace');
     for (const role of addedRoles) {
       assert.equal(read.tokens.colors[role], '#123456');
@@ -45,62 +46,29 @@ test('DS-AC-001: semantic colors survive both CSS emitters and scoped save/read'
   });
 });
 
-test('DS-AC-002: legacy palettes retain their brand without rewriting stored files', async () => {
+test('DS-AC-002: old singleton files do not take part in catalog selection', async () => {
   await withScopes(async ({ library, workspace }) => {
-    const old = {
-      schemaVersion: 1, name: 'Cool brand',
-      colors: { primary: '#124e87', accent: '#2760aa', surface: '#ffffff', text: '#111111', muted: '#666666' },
-      colorsDark: { primary: '#a2d1ff', accent: '#83baff', surface: '#101820', text: '#ffffff', muted: '#cccccc' },
-      typography: { fontFamily: 'Verdana, sans-serif', displayFamily: 'Georgia, serif' },
-    };
     const file = path.join(library.root, 'design-system.json');
-    const bytes = JSON.stringify(old);
+    const bytes = JSON.stringify({ name: 'Old brand' });
     await fs.writeFile(file, bytes);
-    const inherited = await resolveDesignSystem(workspace, library);
-    assert.equal(inherited.source, 'library');
-    for (const set of ['colors', 'colorsDark']) {
-      const colors = inherited.tokens[set];
-      for (const role of originalRoles) assert.equal(colors[role], old[set][role]);
-      assert.equal(colors.background, old[set].surface);
-      assert.equal(colors.raised, old[set].surface);
-      assert.equal(colors.control, old[set].muted);
-      assert.equal(colors.action, old[set].primary);
-      assert.equal(colors.actionText, old[set].surface);
-      assert.equal(colors.focus, old[set].primary);
-    }
-    assert.equal(inherited.tokens.typography.fontFamily, old.typography.fontFamily);
-    assert.equal(inherited.tokens.typography.displayFamily, old.typography.displayFamily);
+    assert.equal((await resolveSystem(workspace, library)).source, 'default');
     assert.equal(await fs.readFile(file, 'utf8'), bytes);
-    await saveDesignSystem(workspace, library, { colors: { action: '#335577' } });
-    assert.equal((await resolveDesignSystem(workspace, library)).tokens.colors.action, '#335577');
-    assert.equal((await resolveDesignSystem(undefined, library)).tokens.colors.action, old.colors.primary);
-    assert.equal(await fs.readFile(file, 'utf8'), bytes);
-    for (const set of ['colors', 'colorsDark']) {
-      for (const partial of [{ primary: '#124e87' }, { surface: '#ffffff', text: '#111111' }]) {
-        await fs.writeFile(file, JSON.stringify({ [set]: partial }));
-        const resolved = (await resolveDesignSystem(undefined, library)).tokens[set];
-        assert.equal(resolved.background, resolved.surface);
-        assert.equal(resolved.raised, resolved.surface);
-        assert.equal(resolved.focus, resolved.primary);
-        assert.equal(resolved.action, resolved.primary);
-        assert.equal(resolved.actionText, resolved.surface);
-      }
-    }
   });
 });
 
 test('DS-AC-003: new roles reject unsafe CSS atomically and partial updates preserve explicit roles', async () => {
   const base = mergeTokens(DEFAULT_TOKENS, { colors: { action: '#112233', background: '#ffffff' } });
   assert.equal(mergeTokens(base, { colors: { primary: '#223344' } }).colors.action, '#112233');
-  await withScopes(async ({ library, workspace }) => {
-    await saveDesignSystem(workspace, library, base);
-    const file = path.join(workspace.root, 'design-system.json');
+  await withScopes(async ({ workspace }) => {
+    const saved = await saveSystem(workspace, DEFAULT_TOKENS, base, { createNew: true, expectedRevision: 0 });
+    const file = path.join(workspace.root, 'design-systems', saved.system.id, '1.json');
     const bytes = await fs.readFile(file, 'utf8');
     for (const set of ['colors', 'colorsDark']) {
       for (const role of addedRoles) {
-        await assert.rejects(saveDesignSystem(workspace, library, { [set]: { [role]: 'red;}</style>' } }),
+        await assert.rejects(saveSystem(workspace, DEFAULT_TOKENS, { [set]: { [role]: 'red;}</style>' } }, { systemId: saved.system.id, expectedRevision: 1 }),
           (error) => error.code === 'artifact/invalid-tokens');
         assert.equal(await fs.readFile(file, 'utf8'), bytes);
+        assert.equal((await listSystems(workspace)).revision, 1);
       }
     }
   });

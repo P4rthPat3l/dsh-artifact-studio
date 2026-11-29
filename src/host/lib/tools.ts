@@ -440,6 +440,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
           artifact: SUMMARY_SCHEMA,
           readVersion: { type: 'integer' },
           content: { type: 'string' },
+          savedDesign: { type: 'object', description: 'Tokens, named system revision, kit, and recipe for the saved Page or Document version.' },
           designInfo: {
             type: 'object',
             description: 'The compiled summary of a design: pages, nodes, type counts, fonts, and warnings.',
@@ -466,6 +467,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
           ? ''
           : '\n\nSheets: ' + sheetRows.map((row) => String(row.name) + ' (' + String(row.rows) + ' x ' + String(row.columns) + ', ' + String(row.cells) + ' cells)').join('; ') + '.';
         const valuesBlock = valuesText(fields.sheetValues);
+        const designBlock = fields.savedDesign === undefined ? '' : '\n\nSaved design: ' + JSON.stringify(fields.savedDesign);
         const summaryLine = info.nodes === undefined
           ? ''
           : `\n\nDesign: ${String(info.nodes)} nodes, ${String(info.pages)} page(s), fonts ${Array.isArray(info.fonts) && info.fonts.length > 0 ? info.fonts.map(String).join(', ') : 'none'}.`
@@ -473,7 +475,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         return [
           {
             type: 'text',
-            text: `${line(artifact, 'Artifact')} Showing version ${String(fields.readVersion)}.${summaryLine}${sheetLine}${valuesBlock}${outlineBlock}\n\n${String(fields.content)}`,
+            text: `${line(artifact, 'Artifact')} Showing version ${String(fields.readVersion)}.${designBlock}${summaryLine}${sheetLine}${valuesBlock}${outlineBlock}\n\n${String(fields.content)}`,
           },
         ];
       },
@@ -491,6 +493,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         artifact: summary(result.manifest, target),
         readVersion: result.version,
         content: result.content,
+        ...(result.generation === undefined ? {} : { savedDesign: { tokens: { ...result.design, colors: { ...result.design.colors }, colorsDark: { ...result.design.colorsDark } }, system: result.generation.system ? { ...result.generation.system } : null, kit: result.generation.kit, recipe: result.generation.recipe } }),
         ...(info === undefined
           ? {}
           : { designInfo: { pages: info.pages, nodes: info.nodes, types: info.types, fonts: info.fonts, warnings: info.warnings, ...(wantOutline ? { outline: info.outline ?? [] } : {}) } }),
@@ -531,7 +534,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
           },
         },
         title: { type: 'string', description: 'A new title.' },
-        recipe: { ...RECIPE_PARAM, description: 'Set or change the recipe, for example on an artifact made before recipes existed.' },
+        recipe: { ...RECIPE_PARAM, description: 'Set or change the artifact\'s recipe.' },
         workspaceId: WORKSPACE_PARAM,
       },
     },
@@ -847,14 +850,14 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   const designUpdate: ToolDefinition = {
     name: 'design_system_update',
     description:
-      'Change design tokens. Send only the fields to change; the rest keep their current values. Values must be plain CSS values such as #1a4d8f or "Inter, sans-serif". Change the design system only when the user asks for a brand or style that should apply to every artifact.',
+      'Save a new named design system or a revision of an existing one. Send only the tokens to change. Select a default only when the user wants new Pages and Documents to inherit it.',
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['tokens'],
+      required: ['tokens', 'expectedRevision'],
       properties: {
         systemId: DESIGN_SELECTION.systemId,
-        expectedRevision: { type: 'integer', minimum: 0, description: 'Catalog revision from design_system_list, required for named saves.' },
+        expectedRevision: { type: 'integer', minimum: 0, description: 'Catalog revision from design_system_list. Choose createNew or systemId.' },
         createNew: { type: 'boolean', description: 'Save a new named system, leaving existing systems unchanged.' },
         makeDefault: { type: 'boolean', description: 'Select this system for future artifacts. Existing pinned artifacts do not change.' },
         tokens: {
@@ -865,7 +868,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         scope: {
           type: 'string',
           enum: ['workspace', 'library'],
-          description: 'workspace (default) overrides tokens for this project only. library changes the profile default every project inherits.',
+          description: 'Workspace stores the system for this project. Library stores it for use across projects.',
         },
         workspaceId: WORKSPACE_PARAM,
       },
@@ -886,7 +889,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     name: 'artifact_brief',
     description: [
       'Get the type\'s authoring instructions, examples, quality checks, and applicable saved conventions before creating an artifact or changing its layout or styling. The type alone returns the full technical guide.',
-      'Pass a recipe id only when you want its content structure. Without one, the brief lists compatible recipes when available. Sheets do not use recipes. Current defaults do not replace a saved artifact\'s pinned settings.',
+      'Pass a recipe id only when you want its content structure. Without one, the brief lists compatible recipes when available. Sheets do not use recipes. For a named Page or Document system, pass its returned id, scope, and revision to create or rebase as systemId, systemScope, and systemRevision. Read saved settings with artifact_read.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -904,10 +907,13 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['brief', 'recipe'],
-        properties: { brief: { type: 'string' }, recipe: { oneOf: [{ type: 'string' }, { type: 'null' }] } },
+        required: ['brief', 'recipe', 'system'],
+        properties: { brief: { type: 'string' }, recipe: { oneOf: [{ type: 'string' }, { type: 'null' }] }, system: DESIGN_IDENTITY.system },
       },
-      render: (_args, value) => [{ type: 'text', text: String(record(value).brief) }],
+      render: (_args, value) => {
+        const fields = record(value);
+        return [{ type: 'text', text: String(fields.brief) + (fields.system == null ? '' : '\n\nResolved design system: ' + JSON.stringify(fields.system)) }];
+      },
     },
     async execute(args, exec) {
       const fields = fieldsOf(args);
@@ -919,7 +925,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         throw error;
       });
       const result = await service.brief(target, requiredType(fields), optionalString(fields, 'recipe'), designSelection(fields));
-      return { brief: result.brief, recipe: result.recipe?.id ?? null };
+      return { brief: result.brief, recipe: result.recipe?.id ?? null, system: result.system ? { ...result.system } : null };
     },
   };
 
@@ -990,7 +996,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   };
   const rebase: ToolDefinition = {
     name: 'artifact_rebase',
-    description: 'Explicitly adopt current or selected design-system and recipe settings for a Page or Document, appending one version without changing content. Ordinary edits preserve pinned settings. Call only when the user requests a design/recipe refresh. Read first and pass baseVersion.',
+    description: 'Change the design system or recipe for a Page or Document without changing content. Omit both to adopt the current design default and keep the recipe. Pass only recipe to keep the saved design. Call only when requested. Read first and pass baseVersion.',
     parameters: { type: 'object', additionalProperties: false, required: ['id','baseVersion'], properties: { id: { type: 'string' }, baseVersion: { type: 'integer' }, recipe: RECIPE_PARAM, ...DESIGN_SELECTION, workspaceId: WORKSPACE_PARAM } },
     output: { schema: WRITE_SCHEMA, render: (_args, value) => [{ type: 'text', text: writeText(value, 'Rebased') }], presentationMeta: (_args, value) => cardMeta(value) },
     async execute(args, exec) {
