@@ -322,7 +322,7 @@ test('FEAT-007 AC-012: unbundled fonts warn', async () => {
 test('FEAT-007 AC-012b: the starter and mockup brief teach flex layout, not dir', async () => {
   const { starterContent } = await import('../src/client/templates.ts');
   const { service, target } = await fixture();
-  const { brief } = await service.brief(target, 'design', 'general');
+  const { brief } = await service.brief(target, 'design');
   const starter = starterContent('design', 'Untitled design');
   assert.match(starter, /flex="col"/);
   assert.doesNotMatch(starter, /dir="/);
@@ -338,7 +338,7 @@ test('FEAT-007 AC-012b: the starter and mockup brief teach flex layout, not dir'
 
 test('FEAT-007 AC-085: mockup brief examples render aligned components, switches, metrics, and dashboard cards', async () => {
   const { service, target } = await fixture();
-  const { brief } = await service.brief(target, 'design', 'general');
+  const { brief } = await service.brief(target, 'design');
   const examples = [...brief.matchAll(/```jsx\n([\s\S]+?)\n```/g)].map(([, source]) => source);
   assert.equal(examples.length, 4);
   const icons = JSON.parse(await fs.readFile(new URL('../assets/icons.json', import.meta.url), 'utf8'));

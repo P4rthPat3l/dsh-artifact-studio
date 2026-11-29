@@ -647,17 +647,14 @@ test('SEC-001: the route serves only admitted owner peers', async () => {
 });
 
 
-test('AC-070: both artifact skills register and the tools load without the skill registry', () => {
+test('AC-070: only the core artifact skill registers and the tools load without the skill registry', () => {
   const skills = [];
   applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  assert.deepEqual(skills.map(skill => skill.name).sort(), ['artifact-design', 'visual-codebase-walkthrough', 'visual-feature-flow']);
+  assert.deepEqual(skills.map(skill => skill.name), ['artifact-design']);
   const skill = skills.find(item => item.name === 'artifact-design');
   assert.ok(skill);
   assert.ok(skill.description.length > 0 && skill.description.length < 300);
   assert.ok(skill.content.includes('artifact_brief({ type: "design" })'));
-  for (const topic of ['## Precedence', 'sandbox', 'artifact_brief', 'Sheets do not use recipes', 'Only pages and documents pin', 'baseVersion', 'edits']) {
-    assert.ok(skill.content.includes(topic), `skill covers ${topic}`);
-  }
   const registered = [];
   applyTools({
     tools: { register: (tool) => { registered.push(tool.name); return () => {}; } },
@@ -666,74 +663,6 @@ test('AC-070: both artifact skills register and the tools load without the skill
   });
   assert.equal(registered.length, 15);
   assert.ok(registered.includes('artifact_brief') && registered.includes('artifact_guide_update') && registered.includes('artifact_import') && registered.includes('artifact_patch'));
-});
-
-test('FEAT-009: the walkthrough skill routes visual tracing to source-backed Pages without overriding explicit formats', () => {
-  const skills = [];
-  applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  const skill = skills.find(item => item.name === 'visual-codebase-walkthrough');
-  assert.ok(skill);
-  assert.equal(skill.source, 'bundled');
-  assert.ok(skill.description.length > 0 && skill.description.length < 300);
-  assert.match(skill.whenToUse, /not for every coding question/);
-  assert.match(skill.content, /Load artifact-design and use artifact_brief/);
-  assert.match(skill.content, /Default to a Page and the architecture recipe/);
-  assert.match(skill.content, /Respect an explicit output format/);
-  assert.match(skill.content, /requested Mockup remains design/);
-  assert.match(skill.content, /same embedded findings for diagram labels and step details/);
-  assert.ok(skill.content.includes('previous/next navigation and direct step selection'));
-  const design = skills.find(item => item.name === 'artifact-design');
-  assert.match(design.content, /Use page for visual explainers and technical code walkthroughs when no format was requested/);
-});
-
-test('FEAT-009: loaded walkthrough instructions preserve evidence, investigation safety, and artifact update boundaries', () => {
-  const skills = [];
-  applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  const skill = skills.find(item => item.name === 'visual-codebase-walkthrough');
-  assert.ok(skill);
-  for (const label of ['Source-verified:', 'Runtime-observed:', 'Inferred:', 'Unresolved:']) {
-    assert.ok(skill.content.includes(label), `walkthrough names ${label}`);
-  }
-  assert.match(skill.content, /repository revision and relevant uncommitted state/);
-  assert.match(skill.content, /An import or matching name alone is not evidence/);
-  assert.match(skill.content, /A test that was read is not a test that ran/);
-  assert.match(skill.content, /Runtime absence does not prove a path cannot execute/);
-  assert.match(skill.content, /Investigation is read-only by default/);
-  assert.match(skill.content, /Keep secrets and sensitive payload values out/);
-  assert.match(skill.content, /cannot open repository files/);
-  assert.match(skill.content, /No network, browser storage, live filesystem access, automatic chat submission/);
-  assert.match(skill.content, /rendering and interactions remain unverified/);
-  assert.match(skill.content, /preserve user edits, and update the same artifact using its current baseVersion/);
-});
-
-test('FEAT-010: the feature-flow skill requires full screens with page URLs and keeps the output a Mockup', () => {
-  const skills = [];
-  applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  const skill = skills.find(item => item.name === 'visual-feature-flow');
-  assert.ok(skill);
-  assert.equal(skill.source, 'bundled');
-  assert.ok(skill.description.length > 0 && skill.description.length < 300);
-  assert.match(skill.content, /Every screen is a full screen/);
-  assert.match(skill.content, /Every screen shows its page URL/);
-  assert.match(skill.content, /Never switch to a page or a doc/);
-  assert.match(skill.content, /Client-facing is optional/);
-  assert.match(skill.content, /Never present a proposed element as if it already ships/);
-  assert.match(skill.content, /strokeDash=\{\[6, 4\]\}/);
-  assert.match(skill.content, /### Focus first/);
-  assert.match(skill.content, /Never outline a screen only to say No change/);
-  assert.match(skill.content, /Same screen, same route, same size, same data/);
-  assert.match(skill.content, /Attach each highlight to the component itself/);
-  assert.match(skill.content, /Never draw a highlight that frames empty space/);
-  assert.match(skill.content, /Put each note beside the component it explains/);
-  assert.match(skill.content, /look like the real product at first glance/);
-  assert.match(skill.content, /Look at every image the screen uses before drawing it/);
-  assert.match(skill.content, /Do not invent UI/);
-  assert.match(skill.content, /Annotation layer versus product layer/);
-  assert.match(skill.content, /Do not pass a transform option to linearGradient/);
-  assert.match(skill.content, /### Client review layout/);
-  assert.match(skill.content, /draw both as Option A and Option B/);
-  assert.match(skill.content, /Never write that the team will test, check, or confirm something later/);
-  assert.match(skill.content, /Text wraps at the width its frame offers/);
 });
 
 test('AC-071: write tools point to the technical brief without requiring a skill', () => {
@@ -802,41 +731,12 @@ test('AC-073: dark tokens and the display font resolve and old files still load'
   assert.match(composePage('<p>x</p>', css, PAGE_CSP, 't', '', 'dark'), /<html><head>/);
 });
 
-test('AC-091: shared skill and page brief retain preflight and batched save discipline', async () => {
-  const skills = [];
-  applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  const skill = skills.find(item => item.name === 'artifact-design');
-  assert.ok(skill);
-  assert.match(skill.content, /## Check before you save/);
-  assert.match(skill.content, /Finish the artifact before the first save/);
-  const { run } = toolsFor('ses-a', wsA);
-  const { brief } = await run('artifact_brief', { type: 'page', recipe: 'general' });
-  assert.match(brief, /render a scratch copy outside the artifact/);
-  assert.match(skill.content, /fix all of them in one artifact_update/);
-  assert.match(skill.content, /Never send one update per finding/);
-  assert.match(skill.content, /Do not run polish passes the user did not ask for/);
-  assert.doesNotMatch(skill.content, /fix them in a follow-up update/);
-  const { byName } = toolsFor('ses-a', wsA);
-  assert.match(byName.artifact_update.description, /never send one update per finding/);
-  for (const name of ['artifact_create', 'artifact_update']) {
-    assert.ok(byName[name].description.length < 1200, `${name} is ${byName[name].description.length} characters`);
-  }
-});
-
 test('FEAT-007 AC-068: a mockup request gets a design, and a failed design is reported, not redone as a page', async () => {
-  const skills = [];
-  applySkill({ skills: { register: (skill) => { skills.push(skill); return () => {}; } } });
-  const skill = skills.find(item => item.name === 'artifact-design');
-  assert.ok(skill);
-  assert.match(skill.content, /A request for a mockup or a wireframe always gets design, even when it shows a flow/);
-  assert.match(skill.content, /If the user offers both, such as "a page or a mockup", make a mockup/);
-  assert.match(skill.content, /Never title or describe a page as a mockup/);
   const { run } = toolsFor('ses-a', wsA);
-  const { brief } = await run('artifact_brief', { type: 'design', recipe: 'general' });
+  const { brief } = await run('artifact_brief', { type: 'design' });
   assert.match(brief, /### When a design write fails/);
   assert.match(brief, /Stop and show the user the exact error/);
-  assert.match(skill.content, /Never switch to a page or a doc to work around a failed design/);
-  assert.doesNotMatch(skill.content, /calculators, diagrams, prototypes\./);
+  assert.match(brief, /Never switch to a `page` or a `doc` to work around a failed design/);
   const { byName } = toolsFor('ses-a', wsA);
   const type = byName.artifact_create.parameters.properties.type.description;
   assert.match(type, /A mockup or wireframe is always design/);

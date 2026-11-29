@@ -3,18 +3,17 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import { JSDOM } from 'jsdom';
 import { composeBrief } from '../dist/host/lib/brief.js';
-import { BUILTIN_RECIPES } from '../dist/host/lib/recipes.js';
 import { DEFAULT_TOKENS, tokensToCss } from '../dist/contract.js';
 import { composePage, PAGE_CSP } from '../dist/render.js';
 import { checkPage } from '../dist/host/lib/checks.js';
 
 const reference = new URL('../examples/page-design-system.html', import.meta.url);
 
-test('DS-AC-005: selected page brief supplies styling and bounded verification without other format manuals', async () => {
-  const content = composeBrief({ type: 'page', recipe: { ...BUILTIN_RECIPES.find(recipe => recipe.id === 'dashboard'), source: 'builtin' },
+test('DS-AC-005: recipe-free page brief supplies styling and bounded verification without other format manuals', async () => {
+  const content = composeBrief({ type: 'page', recipe: undefined,
     layers: { workspace: { schemaVersion: 1, instructions: '', recipes: [] }, library: { schemaVersion: 1, instructions: '', recipes: [] } },
     tokens: DEFAULT_TOKENS, tokenSource: 'default', siblings: [] });
-  for (const phrase of ['Metrics dashboard', 'Inspect the project', 'one dataset', 'Never turn missing values into zero',
+  for (const phrase of ['Inspect the project', 'one dataset', 'Never turn missing values into zero',
     '380 and 700', 'both themes', 'keyboard focus', 'remain unverified', 'one confirmation pass',
     'localStorage', 'one update', 'no unpublished page-preview tool',
     ':root[data-artifact-theme="dark"] body', ':root[data-artifact-theme="auto"] body']) {

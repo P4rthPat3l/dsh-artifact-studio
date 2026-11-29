@@ -6,13 +6,12 @@ import { pathToFileURL } from 'node:url';
 import { composePage, PAGE_CSP } from '../dist/render.js';
 import { DEFAULT_TOKENS, tokensToCss } from '../dist/contract.js';
 import { checkPage } from '../dist/host/lib/checks.js';
-import { BUILTIN_RECIPES } from '../dist/host/lib/recipes.js';
 
 const [modulePath, executablePath] = process.argv.slice(2);
 assert.ok(modulePath && executablePath, 'Pass an installed playwright/index.mjs and a Chrome executable path.');
 const { chromium } = await import(pathToFileURL(path.resolve(modulePath)).href);
 const content = await fs.readFile(new URL('./fixtures/generation.html', import.meta.url), 'utf8');
-assert.deepEqual(checkPage(content, { recipe: BUILTIN_RECIPES.find(item => item.id === 'feature-spec') }), []);
+assert.deepEqual(checkPage(content), []);
 const output = new URL('../.scratch/generation-browser/', import.meta.url);
 await fs.mkdir(output, { recursive: true });
 const browser = await chromium.launch({ executablePath });

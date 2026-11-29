@@ -8,7 +8,6 @@ import { ArtifactService } from '../dist/host/lib/service.js';
 import { ArtifactStore } from '../dist/host/lib/store.js';
 import { createTools } from '../dist/host/lib/tools.js';
 import { checkPage } from '../dist/host/lib/checks.js';
-import { BUILTIN_RECIPES } from '../dist/host/lib/recipes.js';
 import { KITS, KIT_REFERENCE, declaredKit } from '../dist/kit.js';
 import { composePage, PAGE_CSP } from '../dist/render.js';
 import { DEFAULT_TOKENS, tokensToCss } from '../dist/contract.js';
@@ -45,6 +44,9 @@ function toolsFor(sessionId, svc = service()) {
   return { byName, run: (name, args) => byName[name].execute(args, exec) };
 }
 
+const handoff = { id: 'handoff', name: 'Team handoff', types: ['page', 'doc'], purpose: 'Explain the current state and next steps.', sections: [{ key: 'summary', title: 'Summary', required: true }] };
+const review = { id: 'project-review', name: 'Project review', types: ['page', 'doc'], purpose: 'Record a decision and its rationale.', sections: [{ key: 'decision', title: 'Decision', required: true }] };
+
 const codes = (warnings) => warnings.map((item) => item.split(':')[0]);
 
 const KIT_PAGE = (body, extra = '') => '<!doctype html><html><head><meta name="viewport" content="width=device-width"><meta name="artifact-kit" content="1">' + extra + '</head><body><main class="ak-page">' + body + '</main></body></html>';
@@ -60,6 +62,7 @@ test('GEN-AC-024: each artifact type has a technical brief without selecting a r
   for (const [type, heading, check, unrelated] of formats) {
     const result = await run('artifact_brief', { type });
     assert.equal(result.recipe, null);
+    assert.doesNotMatch(result.brief, /## Optional recipes/);
     assert.ok(result.brief.includes(heading), type + ' authoring guide');
     assert.ok(result.brief.includes(check), type + ' quality check');
     assert.doesNotMatch(result.brief, unrelated);
@@ -103,13 +106,13 @@ test('GEN-AC-025: sheet guidance skips recipes and only page and document guidan
   assert.match((await run('artifact_brief', { type: 'sheet' })).brief, /independent calculation/);
   const { byName } = toolsFor('ses-b');
   assert.match(byName.artifact_brief.description, /sheets do not use recipes/i);
-  await assert.rejects(run('artifact_brief', { type: 'sheet', recipe: 'general' }), error => error.code === 'artifact/unknown-recipe');
+  await assert.rejects(run('artifact_brief', { type: 'sheet', recipe: 'handoff' }), error => error.code === 'artifact/unknown-recipe');
   for (const type of ['page', 'doc']) {
-    const { brief } = await run('artifact_brief', { type, recipe: 'general' });
+    const { brief } = await run('artifact_brief', { type });
     assert.match(brief, /artifact_rebase/);
     assert.match(brief, /pins/);
   }
-  const { brief } = await run('artifact_brief', { type: 'design', recipe: 'general' });
+  const { brief } = await run('artifact_brief', { type: 'design' });
   assert.match(brief, /no pinned generation snapshot/);
   assert.match(brief, /restyle.*source/i);
   assert.doesNotMatch(brief, /artifact_rebase/);
@@ -119,47 +122,50 @@ test('GEN-AC-001: the brief is deterministic and orders the layers by precedence
   const { run } = toolsFor('ses-a');
   await run('artifact_guide_update', { scope: 'library', instructions: 'Write in British English.' });
   await run('artifact_guide_update', { instructions: 'Name the product LeadQuity, never CPL Leadr.' });
-  const first = (await run('artifact_brief', { type: 'page', recipe: 'client-scope' })).brief;
-  const second = (await run('artifact_brief', { type: 'page', recipe: 'client-scope' })).brief;
+  await run('artifact_guide_update', { scope: 'library', recipe: handoff });
+  const first = (await run('artifact_brief', { type: 'page', recipe: handoff.id })).brief;
+  const second = (await run('artifact_brief', { type: 'page', recipe: handoff.id })).brief;
   assert.equal(first, second, 'the same inputs must give the same brief');
-  const order = ['## Project conventions', '## User preferences', '## Recipe: Client scope of work', '## Design system', '## Components', '## Save'].map((head) => first.indexOf(head));
+  const order = ['## Project conventions', '## User preferences', '## Recipe: Team handoff', '## Design system', '## Components', '## Save'].map((head) => first.indexOf(head));
   assert.ok(order.every((index) => index >= 0), 'every layer is present');
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'layers appear narrowest first');
   assert.match(first, /LeadQuity/);
   assert.match(first, /British English/);
-  assert.match(first, /data-section="aim"/);
+  assert.match(first, /data-section="summary"/);
 });
 
 test('GEN-AC-002: a project guide stays in its project, and the library guide reaches every project', async () => {
   const { run } = toolsFor('ses-b');
-  const brief = (await run('artifact_brief', { type: 'doc', recipe: 'feature-spec' })).brief;
+  const brief = (await run('artifact_brief', { type: 'doc', recipe: handoff.id })).brief;
   assert.doesNotMatch(brief, /LeadQuity/, 'project A conventions leaked into project B');
   assert.match(brief, /British English/);
   assert.doesNotMatch(brief, /## Components/, 'a doc brief does not carry the page kit');
 });
 
-test('GEN-AC-003: without a recipe the brief lists only recipes for the type, and a project recipe replaces a built-in one', async () => {
+test('GEN-AC-003: scoped recipes replace matching IDs and only appear for supported types', async () => {
   const { run } = toolsFor('ses-a');
-  const recipe = { id: 'client-scope', name: 'Enacton SOW', types: ['page'], purpose: 'Table-first SOW.', sections: [{ key: 'aim', title: 'Aim', purpose: 'One paragraph.' }, { key: 'journey', title: 'Journey', purpose: 'One row per journey point.' }], rules: ['No pricing.'] };
+  const recipe = { ...handoff, name: 'Board handoff', types: ['design'] };
   const saved = await run('artifact_guide_update', { recipe });
-  assert.deepEqual(saved.recipes, ['client-scope']);
-  const menu = await run('artifact_brief', { type: 'design' });
-  assert.equal(menu.recipe, null);
-  assert.match(menu.brief, /- general \(builtin\)/);
-  assert.doesNotMatch(menu.brief, /client-scope/, 'a page-only recipe is offered for a design');
-  const own = await run('artifact_brief', { type: 'page', recipe: 'client-scope' });
-  assert.match(own.brief, /Recipe: Enacton SOW \(client-scope, workspace\)/);
-  assert.match(own.brief, /data-section="journey"/);
-  const other = await toolsFor('ses-b').run('artifact_brief', { type: 'page', recipe: 'client-scope' });
-  assert.match(other.brief, /Recipe: Client scope of work \(client-scope, builtin\)/);
-  await run('artifact_guide_update', { removeRecipe: 'client-scope' });
+  assert.deepEqual(saved.recipes, [handoff.id]);
+  const mockup = await run('artifact_brief', { type: 'design' });
+  assert.equal(mockup.recipe, null);
+  assert.match(mockup.brief, /handoff \(workspace\): Board handoff/);
+  const page = await run('artifact_brief', { type: 'page' });
+  assert.doesNotMatch(page.brief, /## Optional recipes/);
+  const own = await run('artifact_brief', { type: 'design', recipe: handoff.id });
+  assert.match(own.brief, /Recipe: Board handoff \(handoff, workspace\)/);
+  const other = await toolsFor('ses-b').run('artifact_brief', { type: 'page' });
+  assert.match(other.brief, /handoff \(library\): Team handoff/);
+  await run('artifact_guide_update', { removeRecipe: handoff.id });
+  const restored = await run('artifact_brief', { type: 'page', recipe: handoff.id });
+  assert.match(restored.brief, /Recipe: Team handoff \(handoff, library\)/);
 });
 
 test('GEN-AC-004: an unknown recipe, a recipe for another type, and an invalid recipe are refused before anything is written', async () => {
   const { run } = toolsFor('ses-a');
   const reject = async (promise, code) => assert.rejects(promise, (error) => error.code === code);
-  await reject(run('artifact_brief', { type: 'page', recipe: 'nope' }), 'artifact/unknown-recipe');
-  await reject(run('artifact_create', { type: 'design', title: 'x', content: '<Frame />', recipe: 'client-scope' }), 'artifact/unknown-recipe');
+  await reject(run('artifact_brief', { type: 'page', recipe: 'general' }), 'artifact/unknown-recipe');
+  await reject(run('artifact_create', { type: 'design', title: 'x', content: '<Frame />', recipe: handoff.id }), 'artifact/unknown-recipe');
   await reject(run('artifact_guide_update', { recipe: { id: 'Bad Id', name: 'x', types: ['page'], purpose: 'x' } }), 'artifact/invalid-guide');
   await reject(run('artifact_guide_update', { instructions: 'x'.repeat(6001) }), 'artifact/invalid-guide');
   await reject(run('artifact_guide_update', {}), 'artifact/bad-request');
@@ -167,27 +173,28 @@ test('GEN-AC-004: an unknown recipe, a recipe for another type, and an invalid r
 
 test('GEN-AC-005: the recipe is stored on the manifest, kept across updates, listed, and filterable', async () => {
   const { run } = toolsFor('ses-a');
-  const created = await run('artifact_create', { type: 'doc', title: 'Spec one', content: '# Spec', recipe: 'feature-spec' });
-  assert.equal(created.recipe, 'feature-spec');
+  await run('artifact_guide_update', { recipe: review });
+  const created = await run('artifact_create', { type: 'doc', title: 'Spec one', content: '# Spec', recipe: handoff.id });
+  assert.equal(created.recipe, handoff.id);
   const updated = await run('artifact_update', { id: created.id, baseVersion: 1, content: '# Spec two' });
-  assert.equal(updated.recipe, 'feature-spec', 'an update without recipe keeps it');
+  assert.equal(updated.recipe, handoff.id, 'an update without recipe keeps it');
   const plain = await run('artifact_create', { type: 'doc', title: 'Plain', content: '# Plain' });
   assert.equal(plain.recipe, null);
-  const retagged = await run('artifact_update', { id: plain.id, baseVersion: 1, recipe: 'investigation' });
-  assert.equal(retagged.recipe, 'investigation');
+  const retagged = await run('artifact_update', { id: plain.id, baseVersion: 1, recipe: review.id });
+  assert.equal(retagged.recipe, review.id);
   assert.equal(retagged.version, 2);
-  const listed = await run('artifact_list', { recipe: 'feature-spec' });
+  const listed = await run('artifact_list', { recipe: handoff.id });
   assert.deepEqual(listed.items.map((item) => item.id), [created.id]);
 });
 
 test('GEN-AC-006: the brief points to earlier artifacts with the same recipe so a series stays consistent', async () => {
   const { run } = toolsFor('ses-a');
-  const spec = (await run('artifact_list', { recipe: 'feature-spec' })).items[0];
-  const brief = (await run('artifact_brief', { type: 'doc', recipe: 'feature-spec' })).brief;
+  const spec = (await run('artifact_list', { recipe: handoff.id })).items[0];
+  const brief = (await run('artifact_brief', { type: 'doc', recipe: handoff.id })).brief;
   assert.match(brief, /## Match earlier artifacts/);
   assert.ok(brief.includes(spec.id));
-  const other = (await run('artifact_brief', { type: 'doc', recipe: 'technical-decision' })).brief;
-  assert.doesNotMatch(other, /## Match earlier artifacts/);
+  const other = (await run('artifact_brief', { type: 'doc', recipe: review.id })).brief;
+  assert.ok(!other.includes(spec.id), 'a different recipe does not list this artifact');
 });
 
 test('GEN-AC-007: a page that declares the kit renders with the frozen kit after the tokens and before its own styles', () => {
@@ -240,15 +247,15 @@ test('GEN-AC-009: the kit switch shows one panel per group, keeps nested groups 
 });
 
 test('GEN-AC-010: the page check reports literal colors and fonts, unknown kit classes, and missing recipe sections', () => {
-  const recipe = BUILTIN_RECIPES.find((item) => item.id === 'investigation');
+  const recipe = review;
   const sections = recipe.sections.filter((item) => item.required).map((item) => '<section class="ak-section" data-section="' + item.key + '"><h2>' + item.title + '</h2></section>').join('');
   const clean = KIT_PAGE(sections, '<style>.demo-wrap{--demo-bg:#0d0d14;--demo-font:"DM Mono", monospace;background:var(--demo-bg);font-family:var(--demo-font)}</style>');
   assert.deepEqual(checkPage(clean, { recipe }), [], 'custom property definitions and var() uses are allowed');
   assert.deepEqual(codes(checkPage(clean.replace('.demo-wrap{', '.demo-wrap{color:#fff;'), { recipe })), ['hard-coded-color']);
   assert.deepEqual(codes(checkPage(clean.replace('<h2>', '<h2 style="font-family: Georgia, serif">'), { recipe })), ['hard-coded-font']);
   assert.deepEqual(codes(checkPage(clean.replace('class="ak-section"', 'class="ak-section ak-hero"'), { recipe })), ['kit-class']);
-  assert.deepEqual(codes(checkPage(clean.replace('data-section="cause"', ''), { recipe })), ['recipe-sections']);
-  assert.match(checkPage(clean.replace('data-section="cause"', ''), { recipe })[0], /data-section="cause"/);
+  assert.deepEqual(codes(checkPage(clean.replace('data-section="decision"', ''), { recipe })), ['recipe-sections']);
+  assert.match(checkPage(clean.replace('data-section="decision"', ''), { recipe })[0], /data-section="decision"/);
   assert.deepEqual(codes(checkPage(clean.replace('content="1"', 'content="7"'))), ['kit-version', 'no-tokens']);
   const sample = KIT_PAGE('<pre><code>.x { color: #fff; font-family: Inter }</code></pre>');
   assert.deepEqual(checkPage(sample), [], 'a code sample is not a declaration');
@@ -257,7 +264,7 @@ test('GEN-AC-010: the page check reports literal colors and fonts, unknown kit c
 test('GEN-AC-011: a recipe still checks required sections without requiring the Page kit', async () => {
   const { run } = toolsFor('ses-a');
   const content = '<meta name="viewport" content="width=device-width"><style>body{color:var(--artifact-color-text)}</style><section data-section="problem"><h2>Problem</h2></section>';
-  const created = await run('artifact_create', { type: 'page', title: 'Bug', recipe: 'investigation', content });
+  const created = await run('artifact_create', { type: 'page', title: 'Bug', recipe: review.id, content });
   assert.deepEqual(codes(created.warnings), ['recipe-sections']);
 });
 
@@ -287,20 +294,17 @@ test('GEN-AC-013: a guide file planted as a link is refused, not followed', { sk
   await fs.rm(file);
 });
 
-test('GEN-AC-014: the brief for a mockup carries literal token values, and every built-in recipe is valid', async () => {
-  const brief = (await toolsFor('ses-b').run('artifact_brief', { type: 'design', recipe: 'general' })).brief;
+test('GEN-AC-014: the brief for a mockup carries literal token values', async () => {
+  const brief = (await toolsFor('ses-b').run('artifact_brief', { type: 'design' })).brief;
   assert.ok(brief.includes('primary ' + DEFAULT_TOKENS.colors.primary));
   assert.doesNotMatch(brief, /artifact-kit/);
-  const ids = BUILTIN_RECIPES.map((item) => item.id);
-  assert.equal(new Set(ids).size, ids.length);
-  for (const recipe of BUILTIN_RECIPES) assert.ok(recipe.types.length > 0 && recipe.purpose.length > 0, recipe.id);
 });
 
 test('GEN-AC-015: library briefs and renders do not depend on the calling workspace', async () => {
   const svc = service();
   await svc.saveDesignSystem({ workspaceId: 'ws-a' }, { name: 'Project A brand' });
-  const a = await toolsFor('ses-a', svc).run('artifact_brief', { scope: 'library', type: 'page', recipe: 'general' });
-  const b = await toolsFor('ses-b', svc).run('artifact_brief', { scope: 'library', type: 'page', recipe: 'general' });
+  const a = await toolsFor('ses-a', svc).run('artifact_brief', { scope: 'library', type: 'page' });
+  const b = await toolsFor('ses-b', svc).run('artifact_brief', { scope: 'library', type: 'page' });
   assert.equal(a.brief, b.brief);
   assert.doesNotMatch(a.brief, /LeadQuity|Project A brand/);
   const artifact = await svc.create({ scope: 'library' }, { type: 'page', title: 'Shared', content: KIT_PAGE('<h1>Shared</h1>'), source: { origin: 'agent', action: 'create' } });
@@ -334,7 +338,7 @@ test('GEN-AC-017: recipe-free briefs expose the applicable design tokens', async
 test('GEN-AC-018: assigning a recipe alone checks the saved page against its required sections', async () => {
   const { run } = toolsFor('ses-a');
   const page = await run('artifact_create', { type: 'page', title: 'Retag', content: KIT_PAGE('<h1>Draft</h1>') });
-  const tagged = await run('artifact_update', { id: page.id, baseVersion: 1, recipe: 'investigation' });
+  const tagged = await run('artifact_update', { id: page.id, baseVersion: 1, recipe: review.id });
   assert.ok(codes(tagged.warnings).includes('recipe-sections'));
 });
 
@@ -355,16 +359,16 @@ test('GEN-AC-019: exported kit scripts initialize once when composed again', asy
 test('GEN-AC-020: route create, update and list preserve recipe behavior', async () => {
   const { createHandler } = await import('../dist/host/lib/rpc.js');
   const handle = createHandler(service());
-  const created = await handle('create', { workspaceId: 'ws-a', type: 'doc', title: 'Route recipe', content: '# Route', recipe: 'architecture' });
+  const created = await handle('create', { workspaceId: 'ws-a', type: 'doc', title: 'Route recipe', content: '# Route', recipe: handoff.id });
   assert.equal(created.ok, true);
-  assert.equal(created.value.manifest.recipe, 'architecture');
+  assert.equal(created.value.manifest.recipe, handoff.id);
   const id = created.value.manifest.id;
-  const updated = await handle('update', { workspaceId: 'ws-a', id, baseVersion: 1, recipe: 'technical-decision' });
+  const updated = await handle('update', { workspaceId: 'ws-a', id, baseVersion: 1, recipe: review.id });
   assert.equal(updated.ok, true);
-  assert.equal(updated.value.manifest.recipe, 'technical-decision');
-  const list = await handle('list', { workspaceId: 'ws-a', recipe: 'technical-decision' });
+  assert.equal(updated.value.manifest.recipe, review.id);
+  const list = await handle('list', { workspaceId: 'ws-a', recipe: review.id });
   assert.ok(list.value.items.some(item => item.id === id));
-  assert.ok(list.value.items.every(item => item.recipe === 'technical-decision'));
+  assert.ok(list.value.items.every(item => item.recipe === review.id));
 });
 
 test('GEN-AC-021: recomposition replaces generated styles with the current resolved tokens', () => {

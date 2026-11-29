@@ -49,15 +49,16 @@ test('SNAP-AC-003: changing default affects only new artifacts', async t => {
 test('SNAP-AC-004: ordinary edits retain pinned settings and recipe definition', async t => {
   const {svc} = await fixture(t);
   await svc.saveDesignSystem(A,{colors:{primary:'#112233'}});
-  const first=await svc.create(A,{type:'page',title:'First',content:page,recipe:'feature-spec',source});
+  await svc.saveGuide(A,{recipe:{id:'handoff',name:'Team handoff',types:['page'],purpose:'Hand over an open project.'}});
+  const first=await svc.create(A,{type:'page',title:'First',content:page,recipe:'handoff',source});
   const before=await svc.read(A,first.id);
   await svc.saveDesignSystem(A,{colors:{primary:'#aabbcc'}});
-  await svc.saveGuide(A,{recipe:{id:'feature-spec',name:'Replacement',types:['page'],purpose:'Changed',sections:[],rules:[]}});
+  await svc.saveGuide(A,{recipe:{id:'handoff',name:'Replacement',types:['page'],purpose:'Changed',sections:[],rules:[]}});
   await svc.update(A,first.id,{baseVersion:1,content:page+'<p>Edit</p>',source});
   const after=await svc.read(A,first.id);
   assert.equal(after.design.colors.primary,'#112233');
   assert.equal(after.generation.hash,before.generation.hash);
-  assert.equal((await svc.recipeOf(A,after.manifest)).name,'Feature specification');
+  assert.equal((await svc.recipeOf(A,after.manifest)).name,'Team handoff');
 });
 
 test('SNAP-AC-005: rebase appends one version and refuses stale callers', async t => {
@@ -368,21 +369,22 @@ test('SNAP-AC-001: a selected catalog revision resolves and verifies its own byt
 
 test('SNAP-AC-004: the pinned recipe survives guide replacement and removal', async t => {
   const {svc}=await fixture(t);
-  const first=await svc.create(A,{type:'page',title:'First',content:page,recipe:'feature-spec',source});
+  await svc.saveGuide(A,{recipe:{id:'handoff',name:'Team handoff',types:['page'],purpose:'Hand over an open project.'}});
+  const first=await svc.create(A,{type:'page',title:'First',content:page,recipe:'handoff',source});
   const saved=await svc.read(A,first.id);
-  assert.equal(saved.generation.recipe,'feature-spec');
-  assert.equal((await svc.recipeOf(A,saved.manifest)).name,'Feature specification');
+  assert.equal(saved.generation.recipe,'handoff');
+  assert.equal((await svc.recipeOf(A,saved.manifest)).name,'Team handoff');
   const digest=saved.generation.hash;
-  await svc.saveGuide(A,{recipe:{id:'feature-spec',name:'Project feature',types:['page'],audience:'The team',purpose:'Project version',sections:[],rules:['Project rule']}});
+  await svc.saveGuide(A,{recipe:{id:'handoff',name:'Project feature',types:['page'],audience:'The team',purpose:'Project version',sections:[],rules:['Project rule']}});
   const still=await svc.read(A,first.id);
   assert.equal(still.generation.hash,digest);
   const pinned=await svc.recipeOf(A,still.manifest);
-  assert.equal(pinned.name,'Feature specification');
+  assert.equal(pinned.name,'Team handoff');
   assert.notDeepEqual(pinned.rules,['Project rule']);
-  const second=await svc.create(A,{type:'page',title:'Second',content:page,recipe:'feature-spec',source});
+  const second=await svc.create(A,{type:'page',title:'Second',content:page,recipe:'handoff',source});
   assert.equal((await svc.recipeOf(A,(await svc.read(A,second.id)).manifest)).name,'Project feature');
-  await svc.saveGuide(A,{removeRecipe:'feature-spec'});
-  assert.equal((await svc.recipeOf(A,(await svc.read(A,first.id)).manifest)).name,'Feature specification');
+  await svc.saveGuide(A,{removeRecipe:'handoff'});
+  assert.equal((await svc.recipeOf(A,(await svc.read(A,first.id)).manifest)).name,'Team handoff');
   assert.equal((await svc.recipeOf(A,(await svc.read(A,second.id)).manifest)).name,'Project feature');
   assert.equal((await svc.read(A,first.id)).generation.hash,digest);
 });

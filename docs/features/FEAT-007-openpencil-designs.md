@@ -1248,11 +1248,10 @@ pnpm links only declared packages into `node_modules`. The worker imported `@ope
 
 ### AC-068: A mockup request gets a design, and a failed design is not redone as a page
 
-**Given** the bundled artifact-design skill and the `artifact_create` type parameter
-**When** their text is read
-**Then** a request for a mockup or a wireframe maps to `design`, including a flow and a request that offers both a page and a mockup
-**And** the skill forbids titling or describing a page as a mockup
-**And** a design write that fails for a reason other than its source is reported to the user, never redone as a page or a doc
+**Given** the `artifact_create` type parameter and the Mockup brief
+**When** the user asks for a Mockup or wireframe
+**Then** the agent uses `design` without selecting a skill or recipe
+**And** a design write that fails for a reason other than its source is reported to the user. The agent switches formats only if the user asks.
 
 ### AC-069: A selected layer exports as its own PNG or SVG
 

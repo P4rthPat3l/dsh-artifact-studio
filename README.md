@@ -125,15 +125,11 @@ Tools read and write the same files the panel uses. They default to the session'
 
 Fifteen tools are always registered. `artifact_preview` appears only when the profile mounts durable image storage and model routes.
 
-### Bundled skills
+### Custom workflows
 
-The skill plugin registers three skills, and the Harness loads one when a task matches it.
+The only bundled skill is `artifact-design`, a short guide to choosing a type and using the tools. No walkthroughs or starter recipes ship with the plugin.
 
-| Skill | Use |
-| --- | --- |
-| `artifact-design` | Choose a type, load its brief, and follow its checks before saving. |
-| `visual-codebase-walkthrough` | Trace a real code path, data flow, or change impact as a page with diagrams and source excerpts. |
-| `visual-feature-flow` | Turn a requirement or UI change into a mockup of the real screens with numbered annotations. |
+Add a workflow as `.agents/skills/<name>/SKILL.md` in the project or under `~/.agents/skills/` for use across projects. The Harness filesystem skill provider discovers it when mounted. Give the file a `name` and `description` in its YAML frontmatter, then write your steps and call `artifact_brief` for the artifact type you need.
 
 ## Versions and drafts
 
@@ -152,7 +148,7 @@ Each project and the library keep design tokens. Named design systems live in on
 
 Tokens become CSS variables that pages and documents inherit, with light and dark values. A page follows dark mode only through its `color-scheme` meta. A mockup uses literal colors and fonts, so changing the tokens does not restyle it.
 
-Call `artifact_brief` with just the artifact type to get its technical rules and applicable project, user, and design settings. The tools do not require a skill. A recipe is an optional content structure for a Page, Document, or Mockup. If you select one, pass its ID to the brief to include its rules and relevant earlier artifacts. A recipe ID replaces the complete wider definition. Invalid guide or catalog files fail the read and stay on disk for manual repair.
+Call `artifact_brief` with just the artifact type to get its technical rules and applicable project, user, and design settings. The tools do not require a skill. A recipe is an optional content structure for a Page, Document, or Mockup. Save one with `artifact_guide_update` in the workspace or with `scope: "library"` to share it across projects. The brief lists saved recipes for its type. Pass a recipe ID to include its rules and relevant earlier artifacts. A workspace recipe replaces a library recipe with the same ID. Invalid guide or catalog files fail the read and stay on disk for manual repair.
 
 Pages can opt into the shared kit with `<meta name="artifact-kit" content="1">` and the `ak-` classes it injects. A kit version fixes component definitions. Colors still come from the version's pinned tokens. The packaged [page reference](examples/page-design-system.html) shows the token patterns for a page without the kit.
 

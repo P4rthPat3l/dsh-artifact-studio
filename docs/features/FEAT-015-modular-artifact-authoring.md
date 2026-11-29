@@ -6,7 +6,7 @@ Status: in progress
 
 Artifact Studio provides a technical brief for Pages, Documents, Spreadsheets, and Mockups. Users can add their own task workflows and visual preferences without choosing any to get started.
 
-The first slice changes agent guidance and Page checks. It does not change stored data, the browser editor, or the catalog. No migration or compatibility modes are planned for the later removal of bundled workflows and legacy settings. Do not modify existing profiles as part of this work.
+The authoring and workflow slices leave stored data, the browser editor, and the catalog unchanged. No migration or compatibility mode is planned for removed defaults or legacy settings. Do not modify existing profiles as part of this work.
 
 ## Rules
 
@@ -14,7 +14,7 @@ The first slice changes agent guidance and Page checks. It does not change store
 2. Recipes describe content structure. A supported type can use one explicitly or omit it. Spreadsheets still reject recipe IDs.
 3. A Page can use its own styles with the injected variables. Only its source can opt into the kit. Recipe checks still report missing sections, regardless of the kit.
 4. Creates, version-checked edits, and exports continue to use the shared artifact service. An ordinary edit does not change the saved design settings.
-5. The final default bundle exposes no personal walkthroughs or starter recipes. Harness discovers user and project skills. The design catalog owns user-provided visual settings.
+5. The bundle registers only the core `artifact-design` skill and ships no recipes. The Harness discovers user and project skills. A workspace recipe replaces the entire library recipe with the same ID. If there are no compatible saved recipes, the brief omits the recipe menu.
 
 ## Flow
 
@@ -41,6 +41,6 @@ Follow the existing authoring path in [brief.ts](<../../src/host/lib/brief.ts>),
 ## Build order
 
 1. Done in this branch: make authoring briefs usable without a recipe or skill. The focused tests verify a Page from brief through create, edit, and HTML export with no kit or named system. This supersedes the recipe-menu-only brief described in FEAT-002.
-2. Remove personal skills and recipes from the default bundle. Document how users add their own through Harness and scoped guides.
+2. Done in this branch: remove personal skills and recipes from the bundle. Users add workflows through Harness skills and recipes through scoped guides. No removed recipe IDs resolve unless a user defines them.
 3. Show exact design revisions in the agent flow and isolate reads and exports that do not use them. Remove the legacy singleton settings path rather than carrying both formats.
 4. Add single-revision design import and export when there is a concrete external design system to test.

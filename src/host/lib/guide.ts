@@ -12,7 +12,7 @@ import { ArtifactError } from './errors.js';
 import { assertWithin, withLock, writeAtomic } from './fsutil.js';
 import { assertPlainFile } from './paths.js';
 import type { ScopeRoot } from './paths.js';
-import { BUILTIN_RECIPES, MAX_RECIPES, RECIPE_ID, parseRecipe } from './recipes.js';
+import { MAX_RECIPES, RECIPE_ID, parseRecipe } from './recipes.js';
 import type { Recipe, ResolvedRecipe } from './recipes.js';
 
 const FILE = 'guide.json';
@@ -31,14 +31,14 @@ export interface GuidePatch {
   readonly removeRecipe?: string;
 }
 
-export const EMPTY_GUIDE: Guide = { schemaVersion: 1, instructions: '', recipes: [] };
+const EMPTY_GUIDE: Guide = { schemaVersion: 1, instructions: '', recipes: [] };
 
 /**
  * Validate a stored or proposed guide.
  * @param value the candidate.
  * @returns the guide.
  */
-export function parseGuide(value: unknown): Guide {
+function parseGuide(value: unknown): Guide {
   if (value === null || typeof value !== 'object' || Array.isArray(value)) {
     throw new ArtifactError('artifact/invalid-guide', 'A guide must be an object.', {});
   }
@@ -117,9 +117,8 @@ export interface GuideLayers {
 }
 
 /**
- * Every recipe available for a type, a workspace recipe first, then the
- * library, then the built-in set. The same id at a narrower scope replaces
- * the wider one.
+ * List workspace recipes first. A workspace recipe replaces a library recipe
+ * with the same id, even if it supports different types.
  * @param layers the guides.
  * @param type limit to recipes for this type, when given.
  * @returns the recipes.
@@ -136,7 +135,6 @@ export function availableRecipes(layers: GuideLayers, type?: ArtifactType): Reso
   };
   add(layers.workspace.recipes, 'workspace');
   add(layers.library.recipes, 'library');
-  add(BUILTIN_RECIPES, 'builtin');
   return out;
 }
 

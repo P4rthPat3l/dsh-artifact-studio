@@ -928,7 +928,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     description: [
       'Save conventions the user wants every future artifact to follow, or a reusable recipe. Call it only when the user asks to remember a preference, a convention, or a structure; never for a one-off request.',
       'scope workspace (default) is this project\'s conventions. scope library is the user\'s preferences in every project. instructions replaces that scope\'s whole text, so read the current text in artifact_brief and send the full result.',
-      'A recipe with the id of a built-in or wider recipe replaces it in this scope.',
+      'A workspace recipe replaces a library recipe with the same id.',
     ].join('\n'),
     parameters: {
       type: 'object',
