@@ -112,9 +112,6 @@ export function checkPage(content: string, options: PageCheckOptions = {}): stri
   }
   const recipe = options.recipe;
   if (recipe !== undefined) {
-    if (kitVersion === undefined) {
-      warnings.push('no-kit: the page follows the ' + recipe.id + ' recipe but not the artifact kit. Add <meta name="artifact-kit" content="1"> and use the kit components from the brief.');
-    }
     const present = new Set([...tags.matchAll(/\bdata-section\s*=\s*["']?([a-z0-9-]+)/gi)].map((match) => (match[1] ?? '').toLowerCase()));
     const missing = recipe.sections.filter((item) => item.required && !present.has(item.key)).map((item) => item.key);
     if (missing.length > 0) {

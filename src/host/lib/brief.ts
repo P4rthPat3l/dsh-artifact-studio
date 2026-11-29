@@ -8,7 +8,7 @@
 import { fileURLToPath } from 'node:url';
 import { COLOR_ROLES, tokensToCss } from '../../contract.js';
 import type { ArtifactType, DesignTokens, Manifest, TokenSource } from '../../contract.js';
-import { KIT_REFERENCE, LATEST_KIT } from '../../kit.js';
+import { KIT_REFERENCE } from '../../kit.js';
 import { availableRecipes } from './guide.js';
 import type { GuideLayers } from './guide.js';
 import type { ResolvedRecipe } from './recipes.js';
@@ -19,15 +19,15 @@ const PAGE_AUTHORING = `## Page authoring
 
 ## Use one design system
 
-The page itself, meaning its header, sections, tables, and callouts, uses the artifact design system and the kit, so artifacts look the same from one session to the next. A product UI shown inside the page is different: recreate the product's real look inside an \`ak-frame\` with \`ak-demo\`, using its own colors and fonts from its code, defined once as custom properties on the \`.ak-demo\` element. Inspect the project's design docs, CSS custom properties, theme configuration, and components for that. The user's explicit visual brief still wins. Do not copy the Artifact Studio editor's controls into the artifact.
+Use injected tokens for shared roles in the page. Inspect the project's design docs, CSS custom properties, theme configuration, and components before recreating a product UI. Scope the product's colors and fonts to that replica so the surrounding page can keep its own style.
 
 If the project wants its own brand for every artifact, that belongs in the project design system through \`design_system_update\`, which the user must ask for. For a single page the user asks to style in a different brand, map that brand into page-local semantic variables on \`body\` and use those variables consistently in that page. These local variables are the exception to using injected values directly. Define their dark values with \`:root[data-artifact-theme="dark"] body\` and their export/system values inside \`@media (prefers-color-scheme: dark)\` with \`:root[data-artifact-theme="auto"] body\`. A later bare \`:root\` rule cannot override the more specific injected dark rules. Keep both themes coherent. Do not call \`design_system_update\` to change shared settings unless the user asked for that change. If the project has no system, use the resolved artifact system and its default patterns rather than inventing a competing palette.
 
 ## The page kit
 
-A page opts in to the versioned artifact kit with \`<meta name="artifact-kit" content="1">\`. The renderer then injects the kit's component CSS and its switch script after the tokens. The brief lists every component. Use them instead of writing your own header, callout, badge, table, code block, steps, before-and-after switch, or product frame. That shared vocabulary is what keeps one project's pages consistent. A released kit version keeps its component definitions, and every saved version also pins its tokens, so an edit keeps the design it was made with. Do not promise pixel-identical rendering across machines: installed fonts and the browser still vary.
+The Page kit is optional. When the source declares a kit version, the renderer injects that release's component CSS and switch script after the tokens. A saved Page version pins its tokens and any kit it uses. Browser and font differences still affect rendering.
 
-For a page without the kit, such as an older page you are editing, the packaged HTML reference at \`${PAGE_REFERENCE}\` shows the token patterns. It renders only through the artifact renderer. Do not add a framework, CDN, build system, or local server for a self-contained page.
+For a page without the kit, the packaged HTML reference at \`${PAGE_REFERENCE}\` shows the token patterns. It renders only through the artifact renderer. Do not add a framework, CDN, build system, or local server for a self-contained page.
 
 ## The page sandbox
 
@@ -72,12 +72,12 @@ Dark mode is opt in. The kit components follow it with no extra work. Add \`<met
 - In one batched pass, check 380 and 700 pixel panels and a wide view in light and dark when supported. Check overflow, long labels, reading order, keyboard focus, contrast, chart/table agreement, and every actual interaction. Check script/resource errors. Fix all concrete findings together and use at most one confirmation pass for normal refinement.
 - If browser verification is unavailable, state that rendering and interactions remain unverified. Do not install browser infrastructure or create repeated versions to compensate. If the user needs a saved deliverable, use source preflight and save once with that limit disclosed.
 - Derive charts, tables, labels, and selections from one dataset. Name sources, units, time range, baseline, and gaps. Never turn missing values into zero. Explain charts and diagrams in text as well as color.
-- Check that each recipe section answers its purpose in the requested order. Section markers alone do not establish completeness. No warnings does not prove correctness, accessibility, or working interactions.`;
+- If you selected a recipe, check that each required section answers its purpose. Section markers alone do not establish completeness. No warnings does not prove correctness, accessibility, or working interactions.`;
 
 const DOCUMENT_AUTHORING = `## Document authoring
 
 - Write plain Markdown, not HTML. Use one H1 title, H2 sections, and H3 only where needed. Supported content includes paragraphs, lists, task lists, tables, quotes, and fenced code.
-- Lead with the answer, recommendation, or decision. Follow the selected recipe's section jobs and order. Omit an optional section without evidence instead of filling it with invented detail.
+- Lead with the answer, recommendation, or decision. If you selected a recipe, follow its section jobs and order. Omit an optional section without evidence instead of filling it with invented detail.
 - Match the reader's knowledge and vocabulary. Define necessary technical terms, keep paragraphs focused, use lists for steps and tables for comparisons, and put long supporting detail after the decision.
 - Distinguish verified facts, assumptions, proposals, and unresolved questions. Cite the sources behind material claims and numbers. Keep names, dates, units, and scope consistent. Never invent owners, commitments, estimates, or quotes.
 - Example structure for a decision note, adapted to the selected recipe:
@@ -213,7 +213,7 @@ Call this artifact a mockup when you talk to the user. The tools still take type
 
 - Inspect the project's real screens, components, or supplied references before matching its UI. Establish the target device, frame dimensions, and main user task. Use one visual hierarchy with consistent spacing, typography, and repeated controls; do not copy the Artifact Studio editor into the mockup.
 - Draw each requested screen or flow step in a named frame. Include empty, selected, error, and other states only where they affect the task. Use realistic, supported copy and label illustrative data. Canvas controls are static representations, not working product actions.
-- Derive chart marks, labels, and totals from one dataset. Check repeated records across screens, including illustrative ones. A vessel should keep the same call ID.
+- Derive chart marks, labels, and totals from one dataset. Check that repeated records keep the same identifiers and values across screens.
 - For a large draft, preview a representative screen if you need to settle the visual direction. Assemble the board, review the distinct screens in batches, then fix the findings together. Check text fit, clipping, alignment, contrast, layer order, and requested states. No warnings does not prove visual correctness. Say which checks you could not make.
 - Save once and check its version and warnings. Preview the saved result only to answer a new visual question.
 - Before saving, compare repeated elements side by side in the full-size render. Check matching wrapper insets and caption baselines, control sizes and right edges, and the spacing between each metric and its qualifier. Check that any large gap before a pinned footer is intentional.
@@ -260,13 +260,15 @@ function recipeText(recipe: ResolvedRecipe, type: ArtifactType): string {
 }
 
 function recipeMenu(layers: GuideLayers, type: ArtifactType): string {
+  const recipes = availableRecipes(layers, type);
+  if (recipes.length === 0) return '';
   const lines = [
-    '## Choose a recipe',
+    '## Optional recipes',
     '',
-    'No recipe was given. Pick the one that matches the reader and purpose, call artifact_brief again with it, and pass the same id to artifact_create. Use general only when nothing fits.',
+    'Continue without a recipe, or call artifact_brief with a recipe id to load its structure.',
     '',
   ];
-  for (const recipe of availableRecipes(layers, type)) {
+  for (const recipe of recipes) {
     lines.push('- ' + recipe.id + ' (' + recipe.source + '): ' + recipe.name + '. ' + recipe.purpose);
   }
   return lines.join('\n');
@@ -313,16 +315,17 @@ export function composeBrief(input: BriefInput): string {
   ];
   if (layers.workspace.instructions !== '') parts.push('', '## Project conventions', '', layers.workspace.instructions);
   if (layers.library.instructions !== '') parts.push('', '## User preferences', '', layers.library.instructions);
-  parts.push('', recipe === undefined ? recipeMenu(layers, type) : recipeText(recipe, type));
-  if (recipe === undefined) return parts.join('\n');
-  if (input.siblings.length > 0) parts.push('', siblingText(input.siblings, recipe));
+  if (recipe !== undefined) {
+    parts.push('', recipeText(recipe, type));
+    if (input.siblings.length > 0) parts.push('', siblingText(input.siblings, recipe));
+  }
   parts.push('', tokensText(input.tokens, input.tokenSource, type));
   if (type === 'page') {
     parts.push(
       '',
       '## Components',
       '',
-      'Use the artifact kit as the default shared component set. Follow an explicit visual request instead when it conflicts, and explain intentional deviations. Write custom CSS for content the kit does not cover with --artifact-* variables. Hard-coded colors and fonts belong in custom properties: the page brand on body, a product replica on .ak-demo.',
+      'Write custom CSS with --artifact-* variables, or opt into the Page kit below.',
       '',
       KIT_REFERENCE.trim(),
       '',
@@ -338,8 +341,13 @@ export function composeBrief(input: BriefInput): string {
     '',
     '## Save',
     '',
-    'Pass recipe' + (recipe === undefined ? ' with the id you chose' : ': "' + recipe.id + '"') + ' to artifact_create. Review warnings together, fix unintended violations in one update, and explain requested deviations.' + (type === 'page' ? ' Kit version: ' + LATEST_KIT + '.' : ''),
+    recipe === undefined ? 'Omit recipe in artifact_create.' : 'Pass recipe: "' + recipe.id + '" to artifact_create.',
+    'Review returned warnings against the requested result. Batch needed corrections into one update.',
   );
+  if (recipe === undefined) {
+    const menu = recipeMenu(layers, type);
+    if (menu !== '') parts.push('', menu);
+  }
   return parts.join('\n');
 }
 

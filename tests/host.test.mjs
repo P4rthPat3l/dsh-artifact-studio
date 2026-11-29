@@ -736,12 +736,12 @@ test('FEAT-010: the feature-flow skill requires full screens with page URLs and 
   assert.match(skill.content, /Text wraps at the width its frame offers/);
 });
 
-test('AC-071: write tool descriptions name the skill and the precedence rule', () => {
+test('AC-071: write tools point to the technical brief without requiring a skill', () => {
   const { byName } = toolsFor('ses-a', wsA);
   for (const name of ['artifact_create', 'artifact_update']) {
     const description = byName[name].description;
-    assert.match(description, /artifact-design skill/);
-    assert.match(description, /the user's request, then saved conventions, then the recipe, then the design system, then your own choices/);
+    assert.match(description, /artifact_brief/);
+    assert.doesNotMatch(description, /artifact-design/);
     assert.ok(description.length < 1200, `${name} is ${description.length} characters`);
   }
 });
@@ -817,7 +817,6 @@ test('AC-091: shared skill and page brief retain preflight and batched save disc
   assert.match(skill.content, /Do not run polish passes the user did not ask for/);
   assert.doesNotMatch(skill.content, /fix them in a follow-up update/);
   const { byName } = toolsFor('ses-a', wsA);
-  assert.match(byName.artifact_create.description, /Check before saving and batch fixes into one update/);
   assert.match(byName.artifact_update.description, /never send one update per finding/);
   for (const name of ['artifact_create', 'artifact_update']) {
     assert.ok(byName[name].description.length < 1200, `${name} is ${byName[name].description.length} characters`);

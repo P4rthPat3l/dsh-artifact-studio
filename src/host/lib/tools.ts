@@ -104,17 +104,9 @@ const DESIGN_IDENTITY = {
   catalogRevision: { oneOf: [{ type: 'integer' }, { type: 'null' }] },
 };
 
-const PAGE_GUIDE = [
-  'Load the artifact-design skill, then call artifact_brief and follow it. Precedence: the user\'s request, then saved conventions, then the recipe, then the design system, then your own choices.',
-  'A page is one self-contained HTML document in a sandbox with no network or browser storage: inline all CSS and JavaScript, draw charts with inline SVG or canvas, and use data: URIs for images. Keep the layout fluid for a 380 to 700 px panel.',
-  'Pages build on the artifact kit and the injected --artifact-* variables that the brief lists.',
-  'A doc is Markdown: headings, lists, task lists, tables, quotes, and fenced code.',
-  'Each save is a version the user sees. Check before saving and batch fixes into one update.',
-].join('\n');
-
 const RECIPE_PARAM = {
   type: 'string',
-  description: 'The recipe id from artifact_brief: the content structure for this intent, such as client-scope or feature-spec. It is stored with the artifact and drives the structure checks.',
+  description: 'Optional recipe id from artifact_brief. It defines the content structure and is stored with the artifact. Omit for sheets.',
 };
 
 /**
@@ -372,15 +364,14 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     description: [
       'Create a versioned artifact the user opens, edits, and exports in a panel beside the chat. Use it for a substantial deliverable the user will look at or reuse: a dashboard, report, one-pager, landing page, interactive tool, or long document. Do not use it for short answers or for project source files.',
       'If the user asks for an artifact, an artifact page, or an artifact doc, create it here with the matching type and never write a project file instead.',
-      '',
-      PAGE_GUIDE,
+      'Call artifact_brief with the artifact type for the format rules and quality checks. A recipe is optional.',
     ].join('\n'),
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['type', 'title', 'content'],
       properties: {
-        type: { type: 'string', enum: ['page', 'doc', 'design', 'sheet'], description: 'page for HTML, doc for Markdown, design for OpenPencil Design JSX, sheet for a JSON workbook. A mockup or wireframe is always design. For a design, load the artifact-design skill first: no imports, no HTML. If a design fails for a reason other than its source, report the error; never redo it as a page.' },
+        type: { type: 'string', enum: ['page', 'doc', 'design', 'sheet'], description: 'page for HTML, doc for Markdown, design for OpenPencil Design JSX, sheet for a JSON workbook. A mockup or wireframe is always design. Design source takes no imports or HTML. If a design fails for a reason other than its source, report the error; never redo it as a page.' },
         title: { type: 'string', description: 'Short title, 1 to 120 characters.' },
         content: { type: 'string', description: 'The full HTML document, Markdown text, Design JSX source, or sheet workbook JSON, up to 2 MiB.' },
         recipe: RECIPE_PARAM,
@@ -516,7 +507,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     description: [
       'Save a new version of an artifact. For a few local changes send edits; send complete content only when you rewrite most of it. Each edit oldText must occur exactly once.',
       'The update is refused when baseVersion is not the current version, for example after the user edited it; read it again and reapply your change. Never discard the user\'s edits.',
-      'A layout or styling change follows the artifact-design skill and the same precedence: the user\'s request, then saved conventions, then the recipe, then the design system, then your own choices. Send recipe to set or change it.',
+      'For layout or styling changes, call artifact_brief for the type. A brief describes current settings; ordinary edits keep the saved design. Send recipe only to set or change it.',
       'For a design, send the complete Design JSX source as content and read it first if you did not write it; edits are applied and validated too, but a design rewrite is usually smaller as one content value.',
       'For a sheet, prefer artifact_sheet_update with cell operations; send the complete workbook JSON as content only when you rewrite most of it.',
       'Each call writes a version the user sees. Put every fix for one request, including all returned warnings, into one update; never send one update per finding.',
@@ -894,8 +885,8 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   const brief: ToolDefinition = {
     name: 'artifact_brief',
     description: [
-      'Get the selected type\'s authoring instructions, examples, quality checks, and saved conventions before artifact_create or a layout or styling update. Applicable briefs include recipe rules, earlier artifacts, design context, and the page kit.',
-      'For page, doc, and design, omit recipe to list compatible recipes, then call again with the chosen id and pass it to artifact_create. For sheet, call once without recipe; sheets do not use recipes. Current defaults do not replace an existing artifact\'s pinned settings.',
+      'Get the type\'s authoring instructions, examples, quality checks, and applicable saved conventions before creating an artifact or changing its layout or styling. The type alone returns the full technical guide.',
+      'Pass a recipe id only when you want its content structure. Without one, the brief lists compatible recipes when available. Sheets do not use recipes. Current defaults do not replace a saved artifact\'s pinned settings.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -903,7 +894,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       required: ['type'],
       properties: {
         type: { type: 'string', enum: ['page', 'doc', 'design', 'sheet'] },
-        recipe: { type: 'string', description: 'A recipe id for page, doc, or design. Omit to list compatible recipes. Always omit for sheet.' },
+        recipe: { type: 'string', description: 'Optional content structure for page, doc, or design. Always omit for sheet.' },
         ...DESIGN_SELECTION,
         scope: SCOPE_PARAM,
         workspaceId: WORKSPACE_PARAM,

@@ -9,7 +9,7 @@ import { ArtifactStore } from '../dist/host/lib/store.js';
 import { createTools } from '../dist/host/lib/tools.js';
 import { checkPage } from '../dist/host/lib/checks.js';
 import { BUILTIN_RECIPES } from '../dist/host/lib/recipes.js';
-import { KITS, KIT_REFERENCE, LATEST_KIT, declaredKit } from '../dist/kit.js';
+import { KITS, KIT_REFERENCE, declaredKit } from '../dist/kit.js';
 import { composePage, PAGE_CSP } from '../dist/render.js';
 import { DEFAULT_TOKENS, tokensToCss } from '../dist/contract.js';
 import { parseSheetWorkbook } from '../dist/sheet/model.js';
@@ -49,23 +49,44 @@ const codes = (warnings) => warnings.map((item) => item.split(':')[0]);
 
 const KIT_PAGE = (body, extra = '') => '<!doctype html><html><head><meta name="viewport" content="width=device-width"><meta name="artifact-kit" content="1">' + extra + '</head><body><main class="ak-page">' + body + '</main></body></html>';
 
-test('GEN-AC-024: selected briefs supply only their format guide and quality checks', async () => {
+test('GEN-AC-024: each artifact type has a technical brief without selecting a recipe', async () => {
   const { run } = toolsFor('ses-b');
   const formats = [
     ['page', '## Page authoring', '380 and 700', /OpenPencil Design JSX|## Document authoring|## The workbook/],
     ['doc', '## Document authoring', 'claims against sources', /## Page authoring|OpenPencil Design JSX|## The workbook/],
-    ['design', '## Mockup authoring', 'text wrapping', /## Page authoring|## Document authoring|## The workbook/],
+    ['design', '## Mockup authoring', 'text fit, clipping', /## Page authoring|## Document authoring|## The workbook/],
     ['sheet', '## The workbook', 'independent calculation', /## Page authoring|## Document authoring|OpenPencil Design JSX/],
   ];
   for (const [type, heading, check, unrelated] of formats) {
-    const result = await run('artifact_brief', { type, ...(type === 'sheet' ? {} : { recipe: 'general' }) });
+    const result = await run('artifact_brief', { type });
+    assert.equal(result.recipe, null);
     assert.ok(result.brief.includes(heading), type + ' authoring guide');
     assert.ok(result.brief.includes(check), type + ' quality check');
     assert.doesNotMatch(result.brief, unrelated);
     assert.match(result.brief, /warnings.*(?:do not|does not|cannot).*correct/i);
   }
-  const menu = await run('artifact_brief', { type: 'page' });
-  assert.doesNotMatch(menu.brief, /## Page authoring/);
+});
+
+test('GEN-AC-026: a Page can be created, edited, and exported without a skill, recipe, kit, or named system', async () => {
+  const { run } = toolsFor('ses-b');
+  const { brief, recipe } = await run('artifact_brief', { type: 'page' });
+  assert.match(brief, /The Page kit is optional/);
+  assert.equal(recipe, null);
+  const content = '<!doctype html><meta name="viewport" content="width=device-width"><style>body{color:var(--artifact-color-text)}</style><h1>First draft</h1>';
+  const created = await run('artifact_create', { type: 'page', title: 'Standalone', content });
+  assert.equal(created.recipe, null);
+  assert.equal(created.generation.system, null);
+  assert.equal(created.generation.kit, null);
+  assert.deepEqual(created.warnings, []);
+  const saved = await run('artifact_read', { id: created.id });
+  const updated = await run('artifact_update', { id: created.id, baseVersion: saved.readVersion, edits: [{ oldText: 'First draft', newText: 'Final draft' }] });
+  assert.equal(updated.version, 2);
+  assert.deepEqual(updated.generation, created.generation);
+  const exported = await run('artifact_export', { id: created.id, format: 'html' });
+  const html = await fs.readFile(exported.path, 'utf8');
+  assert.match(html, /<h1>Final draft<\/h1>/);
+  assert.match(html, /<style data-artifact-tokens/);
+  assert.doesNotMatch(html, /data-artifact-kit|First draft/);
 });
 
 test('GEN-AC-025: sheet guidance skips recipes and only page and document guidance offers rebase', async () => {
@@ -76,12 +97,12 @@ test('GEN-AC-025: sheet guidance skips recipes and only page and document guidan
   assert.match(sheet.brief, /no pinned generation snapshot/);
   assert.match(sheet.brief, /bold, italic, underline, strike, and wrap/);
   assert.match(sheet.brief, /align is left, center, or right/);
-  assert.doesNotMatch(sheet.brief, /Pass recipe|Choose a recipe|artifact_rebase/);
+  assert.doesNotMatch(sheet.brief, /Pass recipe|Optional recipes|artifact_rebase/);
   const workbook = parseSheetWorkbook(sheet.brief.split('```json\n')[1].split('```')[0]);
   assert.deepEqual(checkSheetWorkbook(workbook), [], 'sheet example validates and evaluates without warnings');
   assert.match((await run('artifact_brief', { type: 'sheet' })).brief, /independent calculation/);
   const { byName } = toolsFor('ses-b');
-  assert.match(byName.artifact_brief.description, /sheets do not use recipes/);
+  assert.match(byName.artifact_brief.description, /sheets do not use recipes/i);
   await assert.rejects(run('artifact_brief', { type: 'sheet', recipe: 'general' }), error => error.code === 'artifact/unknown-recipe');
   for (const type of ['page', 'doc']) {
     const { brief } = await run('artifact_brief', { type, recipe: 'general' });
@@ -181,7 +202,6 @@ test('GEN-AC-007: a page that declares the kit renders with the frozen kit after
   assert.doesNotMatch(composePage('<p>old page</p>', css, PAGE_CSP, 'Old'), /data-artifact-kit/, 'a page without the meta gets no kit');
   assert.doesNotMatch(composePage(KIT_PAGE('').replace('content="1"', 'content="9"'), css, PAGE_CSP, 'Unknown'), /data-artifact-kit/);
   assert.equal(declaredKit('<meta content="1" name="artifact-kit">'), '1');
-  assert.equal(LATEST_KIT, '1');
 });
 
 test('GEN-AC-008: the kit uses only injected tokens and literal-free values, and the reference names only kit classes', () => {
@@ -229,18 +249,16 @@ test('GEN-AC-010: the page check reports literal colors and fonts, unknown kit c
   assert.deepEqual(codes(checkPage(clean.replace('class="ak-section"', 'class="ak-section ak-hero"'), { recipe })), ['kit-class']);
   assert.deepEqual(codes(checkPage(clean.replace('data-section="cause"', ''), { recipe })), ['recipe-sections']);
   assert.match(checkPage(clean.replace('data-section="cause"', ''), { recipe })[0], /data-section="cause"/);
-  assert.deepEqual(codes(checkPage(clean.replace('<meta name="artifact-kit" content="1">', '<style>body{color:var(--artifact-color-text)}</style>'), { recipe })), ['no-kit']);
   assert.deepEqual(codes(checkPage(clean.replace('content="1"', 'content="7"'))), ['kit-version', 'no-tokens']);
   const sample = KIT_PAGE('<pre><code>.x { color: #fff; font-family: Inter }</code></pre>');
   assert.deepEqual(checkPage(sample), [], 'a code sample is not a declaration');
 });
 
-test('GEN-AC-011: a page create returns recipe warnings, and an older page without a recipe keeps its old checks', async () => {
+test('GEN-AC-011: a recipe still checks required sections without requiring the Page kit', async () => {
   const { run } = toolsFor('ses-a');
-  const created = await run('artifact_create', { type: 'page', title: 'Bug', recipe: 'investigation', content: KIT_PAGE('<section class="ak-section" data-section="problem"><h2>Problem</h2></section>') });
+  const content = '<meta name="viewport" content="width=device-width"><style>body{color:var(--artifact-color-text)}</style><section data-section="problem"><h2>Problem</h2></section>';
+  const created = await run('artifact_create', { type: 'page', title: 'Bug', recipe: 'investigation', content });
   assert.deepEqual(codes(created.warnings), ['recipe-sections']);
-  const old = await run('artifact_create', { type: 'page', title: 'Old', content: '<meta name="viewport" content="width=device-width"><style>body{color:var(--artifact-color-text)}</style><h1>Old</h1>' });
-  assert.deepEqual(old.warnings, []);
 });
 
 test('GEN-AC-012: an invalid guide is reported and a partial save never replaces it', async () => {
@@ -303,15 +321,13 @@ test('GEN-AC-016: prototype names are not kit releases and inert examples cannot
   }
 });
 
-test('GEN-AC-017: recipe discovery omits the kit and chosen briefs expose token roles and actual scale bounds', async () => {
+test('GEN-AC-017: recipe-free briefs expose the applicable design tokens', async () => {
   const { run } = toolsFor('ses-a');
-  const menu = await run('artifact_brief', { type: 'page' });
-  assert.doesNotMatch(menu.brief, /## Components/);
-  const chosen = await run('artifact_brief', { type: 'page', recipe: 'feature-spec' });
-  assert.match(chosen.brief, /--artifact-color-action-text/);
-  assert.match(chosen.brief, /--artifact-font-size-0/);
-  assert.match(chosen.brief, /--artifact-space-0/);
-  const mockup = await run('artifact_brief', { type: 'design', recipe: 'general' });
+  const { brief } = await run('artifact_brief', { type: 'page' });
+  assert.match(brief, /--artifact-color-action-text/);
+  assert.match(brief, /--artifact-font-size-0/);
+  assert.match(brief, /--artifact-space-0/);
+  const mockup = await run('artifact_brief', { type: 'design' });
   assert.ok(mockup.brief.includes(DEFAULT_TOKENS.typography.fontFamily));
 });
 

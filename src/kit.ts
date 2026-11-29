@@ -179,11 +179,8 @@ export function getKit(version: string | undefined): KitRelease | undefined {
   return version !== undefined && Object.hasOwn(KITS, version) ? KITS[version] : undefined;
 }
 
-/** The version new pages should declare. */
-export const LATEST_KIT = '1';
-
 /** The meta name a page uses to opt in. */
-export const KIT_META = 'artifact-kit';
+const KIT_META = 'artifact-kit';
 
 /**
  * The kit version a page declares, if any.

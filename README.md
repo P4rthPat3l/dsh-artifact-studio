@@ -116,7 +116,7 @@ Tools read and write the same files the panel uses. They default to the session'
 | `artifact_import` | Import a `.fig` file as a mockup. |
 | `artifact_delete` | Move an artifact to the trash. |
 | `artifact_preview` | Render a mockup, or one layer at its own size, and return the image to the model. |
-| `artifact_brief` | Read the authoring brief and compatible recipes for one type. |
+| `artifact_brief` | Read the technical guide for one artifact type, with optional recipe guidance. |
 | `artifact_guide_update` | Save project conventions or a recipe. |
 | `artifact_rebase` | Adopt newer design settings for a page or document. |
 | `design_system_read` | Read the resolved tokens and where they come from. |
@@ -152,7 +152,7 @@ Each project and the library keep design tokens. Named design systems live in on
 
 Tokens become CSS variables that pages and documents inherit, with light and dark values. A page follows dark mode only through its `color-scheme` meta. A mockup uses literal colors and fonts, so changing the tokens does not restyle it.
 
-Recipes define the content structure for one intent. `artifact_brief` lists compatible recipes, then merges project conventions, user preferences, recipe rules, design context, and relevant earlier artifacts. A recipe id replaces the complete wider definition. Invalid guide or catalog files fail the read and stay on disk for manual repair.
+Call `artifact_brief` with just the artifact type to get its technical rules and applicable project, user, and design settings. The tools do not require a skill. A recipe is an optional content structure for a Page, Document, or Mockup. If you select one, pass its ID to the brief to include its rules and relevant earlier artifacts. A recipe ID replaces the complete wider definition. Invalid guide or catalog files fail the read and stay on disk for manual repair.
 
 Pages can opt into the shared kit with `<meta name="artifact-kit" content="1">` and the `ak-` classes it injects. A kit version fixes component definitions. Colors still come from the version's pinned tokens. The packaged [page reference](examples/page-design-system.html) shows the token patterns for a page without the kit.
 
