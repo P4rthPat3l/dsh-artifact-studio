@@ -1,0 +1,158 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sheet workspace prototype</title>
+<link rel="stylesheet" href="./styles.css">
+</head>
+<body>
+<div class="proto-bar" id="protoBar">
+  <span class="proto-tag">Prototype</span>
+  <span class="proto-title">Sheet workspace</span>
+  <span class="proto-hint">Click cells, edit, use the toolbar, sort, filter, freeze, find, and Ask agent.</span>
+  <div class="proto-spacer"></div>
+  <div class="proto-seg" role="group" aria-label="Prototype view">
+    <button type="button" data-proto-view="workspace" class="is-on">Workspace</button>
+    <button type="button" data-proto-view="panel">Panel</button>
+  </div>
+  <div class="proto-seg" role="group" aria-label="Prototype theme">
+    <button type="button" data-proto-theme="light" class="is-on">Light</button>
+    <button type="button" data-proto-theme="dark">Dark</button>
+  </div>
+  <button type="button" class="proto-reset" id="protoReset">Reset</button>
+</div>
+
+<div class="app" id="app" data-view="workspace">
+  <aside class="chat-pane" id="chatPane" aria-label="Chat">
+    <header class="chat-head">
+      <div class="chat-title">Checkout budget review</div>
+      <div class="chat-meta">artifact-studio <span class="dot-sep"></span> Creator mode</div>
+    </header>
+    <div class="chat-stream" id="chatStream">
+      <div class="msg msg-user"><div class="msg-body">Can you make the rollout budget easier to scan? The Share column matters most.</div><div class="msg-meta">You <span class="dot-sep"></span> 18:12</div></div>
+      <div class="msg msg-agent"><div class="msg-body">Updated the budget and kept the Share formulas. The table now has a used-range header and a total row. Tell me if you want a chart.</div><div class="msg-meta">Artifact Studio <span class="dot-sep"></span> 18:13</div></div>
+      <div class="msg msg-agent msg-quiet"><div class="msg-body">Tip: select a range, then use <b>Ask agent</b> in the formula rail. The request keeps the range quote.</div><div class="msg-meta">Artifact Studio <span class="dot-sep"></span> 18:13</div></div>
+    </div>
+    <form class="chat-compose" id="chatCompose">
+      <textarea id="chatInput" rows="2" placeholder="Ask about this sheet, or describe a change"></textarea>
+      <div class="chat-compose-row">
+        <span class="chat-scope">Checkout rollout budget</span>
+        <button type="submit" class="btn primary" id="chatSend">Send</button>
+      </div>
+    </form>
+  </aside>
+
+  <main class="sheet-surface" id="sheetSurface" data-layout="full" aria-label="Spreadsheet">
+    <header class="sheet-head">
+      <div class="sheet-identity">
+        <div class="sheet-icon" aria-hidden="true"><svg class="icon"><use href="#i-sheet"></use></svg></div>
+        <div class="sheet-titles">
+          <div class="sheet-title" id="sheetTitle">Checkout rollout budget</div>
+          <div class="sheet-meta"><span>artifact-studio</span><span class="dot-sep"></span><span>This project</span><span class="dot-sep"></span><span id="sheetVersion">v2</span><span class="dot-sep"></span><span class="save-state" id="saveState"><span class="save-dot"></span>Saved</span></div>
+        </div>
+      </div>
+      <div class="sheet-actions">
+        <button type="button" class="btn ghost icon" data-action="chat" data-tip="Open chat" aria-label="Open chat"><svg class="icon"><use href="#i-chat"></use></svg></button>
+        <button type="button" class="btn ghost icon" data-action="history" data-tip="Version history" aria-label="Version history"><svg class="icon"><use href="#i-history"></use></svg></button>
+        <button type="button" class="btn ghost" data-action="export" data-menu="export" data-tip="Export"><svg class="icon"><use href="#i-export"></use></svg><span class="btn-label">Export</span><svg class="icon chevron"><use href="#i-chevron"></use></svg></button>
+        <button type="button" class="btn primary" data-action="agent" data-tip="Edit with agent"><svg class="icon"><use href="#i-sparkle"></use></svg><span class="btn-label">Edit with agent</span></button>
+        <button type="button" class="btn ghost icon" data-action="more" data-menu="more" data-tip="More" aria-label="More"><svg class="icon"><use href="#i-more"></use></svg></button>
+        <button type="button" class="btn ghost icon expand-btn" data-action="expand" data-tip="Open full sheet" aria-label="Open full sheet"><svg class="icon"><use href="#i-expand"></use></svg></button>
+      </div>
+    </header>
+
+    <div class="command-bar" id="commandBar" role="toolbar" aria-label="Spreadsheet tools"></div>
+
+    <div class="formula-rail">
+      <button type="button" class="name-box" id="nameBox" data-tip="Go to range" aria-label="Selected range">A1</button>
+      <span class="fx" aria-hidden="true">fx</span>
+      <input class="formula-input" id="formulaInput" aria-label="Formula bar" spellcheck="false" autocomplete="off">
+      <div class="formula-edit-actions" id="formulaEditActions" hidden>
+        <button type="button" class="btn ghost icon" id="formulaCancel" aria-label="Cancel edit" data-tip="Cancel (Esc)"><svg class="icon"><use href="#i-close"></use></svg></button>
+        <button type="button" class="btn ghost icon" id="formulaCommit" aria-label="Commit edit" data-tip="Commit (Enter)"><svg class="icon"><use href="#i-check"></use></svg></button>
+      </div>
+      <button type="button" class="ask-agent" id="askAgentBtn" data-tip="Ask the agent about this range"><svg class="icon"><use href="#i-sparkle"></use></svg><span class="ask-label">Ask agent</span><span class="ask-range" id="askRange">A1</span></button>
+    </div>
+
+    <div class="grid-wrap" id="gridWrap">
+      <div class="grid-scroll" id="gridScroll" tabindex="0" role="presentation">
+        <table class="sheet-grid" id="sheetGrid" role="grid" aria-label="Sheet grid" aria-rowcount="40" aria-colcount="11">
+          <colgroup id="sheetCols"></colgroup>
+          <thead id="sheetHead"></thead>
+          <tbody id="sheetBody"></tbody>
+        </table>
+      </div>
+      <div class="hscroll" id="hScroll" hidden><div class="hthumb" id="hThumb"></div></div>
+      <div class="filter-chip" id="filterChip" hidden><span id="filterChipText"></span><button type="button" id="filterChipClear" aria-label="Clear filter"><svg class="icon"><use href="#i-close"></use></svg></button></div>
+    </div>
+
+    <footer class="sheet-foot">
+      <div class="tab-bar">
+        <div class="tab-list" id="tabList" role="tablist" aria-label="Sheets"></div>
+        <button type="button" class="btn ghost icon tab-add" id="addSheet" aria-label="Add sheet" data-tip="Add sheet"><svg class="icon"><use href="#i-plus"></use></svg></button>
+        <button type="button" class="btn ghost icon tab-more" id="tabMore" aria-label="Sheet actions" data-tip="Sheet actions"><svg class="icon"><use href="#i-more"></use></svg></button>
+      </div>
+      <div class="status-bar">
+        <span class="status-range" id="statusRange">A1</span>
+        <span class="status-item" id="statusCount">Count 1</span>
+        <span class="status-item" id="statusSum"></span>
+        <span class="status-item" id="statusAvg"></span>
+        <span class="status-spacer"></span>
+        <span class="status-item status-frozen" id="statusFrozen" hidden><svg class="icon"><use href="#i-freeze"></use></svg><span id="statusFrozenText">Frozen</span></span>
+        <span class="status-item status-saved" id="statusSaved">All changes saved</span>
+        <div class="zoom-control">
+          <button type="button" class="btn ghost icon" id="zoomOut" aria-label="Zoom out" data-tip="Zoom out"><span aria-hidden="true">−</span></button>
+          <button type="button" class="zoom-value" id="zoomValue" aria-label="Reset zoom">100%</button>
+          <button type="button" class="btn ghost icon" id="zoomIn" aria-label="Zoom in" data-tip="Zoom in"><span aria-hidden="true">+</span></button>
+        </div>
+      </div>
+    </footer>
+  </main>
+</div>
+
+<div class="floating-layer" id="floatingLayer"></div>
+<div class="toast" id="toast" role="status" aria-live="polite"></div>
+<div class="modal-layer" id="modalLayer" hidden></div>
+
+<svg class="sprite" aria-hidden="true" focusable="false" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="i-undo" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M5.5 3.5 2.5 6.5l3 3"/><path d="M2.5 6.5H9a4 4 0 0 1 0 8H6"/></g></symbol>
+  <symbol id="i-redo" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M10.5 3.5l3 3-3 3"/><path d="M13.5 6.5H7a4 4 0 0 0 0 8h3"/></g></symbol>
+  <symbol id="i-paint" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h7v4H3zM10 5h3v4h-4v3"/><path d="M9 12h1.5v2H9z"/></g></symbol>
+  <symbol id="i-chevron" viewBox="0 0 16 16"><path d="M4 6l4 4 4-4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron-up" viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-fill" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 8.5 8 4l4.5 4.5L8 13 3.5 8.5Z"/><path d="M2.5 13h11"/></g></symbol>
+  <symbol id="i-align-left" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M3 7h6M3 10h10M3 13h5"/></g></symbol>
+  <symbol id="i-align-center" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M5 7h6M3 10h10M5.5 13h5"/></g></symbol>
+  <symbol id="i-align-right" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M7 7h6M3 10h10M8 13h5"/></g></symbol>
+  <symbol id="i-wrap" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h10M3 8h7a2.5 2.5 0 0 1 0 5H7"/><path d="M3 13h3M9 13l-2-2m2 2-2 2"/></g></symbol>
+  <symbol id="i-borders" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 3h10v10H3zM8 3v10M3 8h10"/></g></symbol>
+  <symbol id="i-merge" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 5h4v6H3zM9 5h4v6H9z"/><path d="M7 8h2"/></g></symbol>
+  <symbol id="i-insert" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M3 4h10M3 12h10M8 6v4M6 8h4"/></g></symbol>
+  <symbol id="i-delete" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h8M6 5V3h4v2M5 5l.5 8h5l.5-8M7 7v4M9 7v4"/></g></symbol>
+  <symbol id="i-sort" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4h6M3 8h4M3 12h2M11 3v10"/><path d="M9 11l2 2 2-2"/></g></symbol>
+  <symbol id="i-filter" viewBox="0 0 16 16"><path d="M2.5 4h11l-4 4.5V13l-3-2V8.5L2.5 4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-freeze" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 3h10v10H3zM3 6h10M6 3v10"/></g></symbol>
+  <symbol id="i-find" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="7" cy="7" r="3.8"/><path d="M10 10l3 3"/></g></symbol>
+  <symbol id="i-more" viewBox="0 0 16 16"><g fill="currentColor"><circle cx="4" cy="8" r="1.1"/><circle cx="8" cy="8" r="1.1"/><circle cx="12" cy="8" r="1.1"/></g></symbol>
+  <symbol id="i-history" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3a5 5 0 1 1-4.5 2.8M3 3v3h3"/><path d="M8 5v3.5l2 1"/></g></symbol>
+  <symbol id="i-export" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v7M8 9 5.5 6.5M8 9l2.5-2.5M3 11v2h10v-2"/></g></symbol>
+  <symbol id="i-chat" viewBox="0 0 16 16"><path d="M3 4h10v6H7l-3 2v-2H3V4Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-expand" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3H3v3M10 3h3v3M6 13H3v-3M10 13h3v-3"/></g></symbol>
+  <symbol id="i-collapse" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3 6h3V3M13 6h-3V3M3 10h3v3M13 10h-3v3"/></g></symbol>
+  <symbol id="i-close" viewBox="0 0 16 16"><path d="M4 4l8 8M12 4l-8 8" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-check" viewBox="0 0 16 16"><path d="M3 8.5 6.5 12 13 4.5" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 16 16"><path d="M8 3v10M3 8h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></symbol>
+  <symbol id="i-sparkle" viewBox="0 0 16 16"><path d="M8 2l1.2 4.8L14 8l-4.8 1.2L8 14l-1.2-4.8L2 8l4.8-1.2L8 2Z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round"/></symbol>
+  <symbol id="i-sun" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="3"/><path d="M8 1.5v1.2M8 13.3v1.2M1.5 8h1.2M13.3 8h1.2M3.4 3.4l.9.9M11.7 11.7l.9.9M12.6 3.4l-.9.9M4.3 11.7l-.9.9"/></g></symbol>
+  <symbol id="i-moon" viewBox="0 0 16 16"><path d="M12 10.5A5.5 5.5 0 0 1 5.5 4a5.5 5.5 0 1 0 6.5 6.5Z" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-keyboard" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><path d="M2 5h12v6H2zM4 7h.5M6.5 7H7M9 7h.5M11.5 7h.5M4 9.5h8"/></g></symbol>
+  <symbol id="i-sheet" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M3 2h7l3 3v9H3V2Z"/><path d="M10 2v3h3M5 8h6M5 11h6"/></g></symbol>
+  <symbol id="i-copy" viewBox="0 0 16 16"><g fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M5 5h8v8H5zM3 3h8v2"/></g></symbol>
+  <symbol id="i-arrow-down" viewBox="0 0 16 16"><path d="M8 3v8m0 0-3-3m3 3 3-3M3 13h10" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-chevron-right" viewBox="0 0 16 16"><path d="M6 4l4 4-4 4" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+</svg>
+
+<script src="./app.js"></script>
+</body>
+</html>

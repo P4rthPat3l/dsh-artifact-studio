@@ -34,6 +34,7 @@ interface StylePatch {
   italic?: boolean | null;
   underline?: boolean | null;
   strike?: boolean | null;
+  fontSize?: number | null;
   align?: HorizontalAlign | null;
   color?: string | null;
   background?: string | null;
@@ -87,13 +88,19 @@ function colorOf(raw: unknown, at: string): string {
 
 function stylePatch(raw: unknown, at: string): StylePatch {
   if (!isFields(raw)) fail(at + ' must be an object of style fields.');
-  const allowed = ['bold', 'italic', 'underline', 'strike', 'align', 'color', 'background', 'numberFormat', 'wrap'];
+  const allowed = ['bold', 'italic', 'underline', 'strike', 'fontSize', 'align', 'color', 'background', 'numberFormat', 'wrap'];
   onlyKeys(raw, allowed, at);
   const patch: StylePatch = {};
   for (const key of ['bold', 'italic', 'underline', 'strike', 'wrap'] as const) {
     if (raw[key] === undefined) continue;
     if (raw[key] !== null && typeof raw[key] !== 'boolean') fail(at + '.' + key + ' must be true, false, or null.');
     patch[key] = raw[key] === null ? null : raw[key] === true;
+  }
+  if (raw.fontSize !== undefined) {
+    if (raw.fontSize !== null && (typeof raw.fontSize !== 'number' || !Number.isInteger(raw.fontSize) || raw.fontSize < 8 || raw.fontSize > 72)) {
+      fail(at + '.fontSize must be a whole number from 8 to 72, or null.');
+    }
+    patch.fontSize = raw.fontSize;
   }
   if (raw.align !== undefined) {
     if (raw.align !== null && (typeof raw.align !== 'string' || !ALIGNS.includes(raw.align as HorizontalAlign))) fail(at + '.align must be left, center, right, or null.');

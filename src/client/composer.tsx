@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { Button, Menu, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
 import { formatArtifactAddress } from '../contract.js';
-import type { Manifest } from '../contract.js';
+import type { ArtifactAddress, Manifest } from '../contract.js';
 import { api } from './api.js';
 import { useWorkspaceBinding } from './binding.js';
 import type { SessionSlotProps } from './harness.js';
@@ -10,6 +10,7 @@ import { IconArtifacts, IconDesign, IconDoc, IconPage, IconSheet } from './icons
 import { PANEL_ID } from './ids.js';
 import { runtime } from './runtime.js';
 import { rememberTitle, useListChanges } from './store.js';
+import { openInWorkspace } from './workspace.js';
 
 /** How many recent artifacts the composer menu lists. */
 const RECENT_LIMIT = 6;
@@ -81,7 +82,12 @@ export function ComposerButton(props: SessionSlotProps) {
     const manifest = items?.find((item) => 'open:' + item.id === entry);
     if (manifest === undefined || workspaceId === null) return;
     rememberTitle(manifest.id, manifest.title);
-    runtime.sidebarRight?.openResource(formatArtifactAddress({ scope: 'workspace', workspaceId, id: manifest.id }));
+    const address: ArtifactAddress = { scope: 'workspace', workspaceId, id: manifest.id };
+    if (manifest.type === 'sheet') {
+      openInWorkspace(address);
+      return;
+    }
+    runtime.sidebarRight?.openResource(formatArtifactAddress(address));
   };
 
   return (

@@ -162,5 +162,6 @@ declare module '@deepseek-ai/dsh-client-ui-primitives' {
   export const IconCodeOutlineRegular: Icon;
   export const IconSlidersTwoOutlineRegular: Icon;
   export const IconFlatListOutlineRegular: Icon;
+  export const IconFullscreenOutlineRegular: Icon;
   export const IconCheckOutlineRegular: Icon;
 }

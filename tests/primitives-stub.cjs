@@ -131,5 +131,6 @@ module.exports = {
   IconCodeOutlineRegular: icon('IconCodeOutlineRegular'),
   IconSlidersTwoOutlineRegular: icon('IconSlidersTwoOutlineRegular'),
   IconFlatListOutlineRegular: icon('IconFlatListOutlineRegular'),
+  IconFullscreenOutlineRegular: icon('IconFullscreenOutlineRegular'),
   IconCheckOutlineRegular: icon('IconCheckOutlineRegular'),
 };

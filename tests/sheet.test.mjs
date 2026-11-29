@@ -175,6 +175,9 @@ test('SHEET-UNIT-006: csv and selection quotes use displayed values', () => {
   assert.match(quote, /^Budget!A1:B2/);
   assert.match(quote, /Item\tCost/);
   assert.match(quote, /Say "hi", now\t12.5/);
+  // A single cell is a valid selection, not only a range.
+  assert.equal(selectionQuote(parsed, evaluated, 'Budget', 'B2'), 'Budget!B2\n12.5');
+  assert.equal(selectionQuote(parsed, evaluated, 'Budget', 'A1'), 'Budget!A1\nItem');
   assert.deepEqual(sheetOverview(parsed).map((row) => row.name), ['Budget']);
 });
 
@@ -571,4 +574,36 @@ test('SHEET-UNIT-019: moving rows and columns carries cells, widths, merges, and
   assert.throws(() => parseSheetOperations([{ op: 'move-columns', at: 'A', count: 2, to: 'CV' }]), /last column/);
   assert.throws(() => parseSheetOperations([{ op: 'move-rows', at: 0, to: 2 }]), /row number/);
   assert.deepEqual(parseSheetOperations([{ op: 'move-rows', at: 4, to: 2 }])[0], { op: 'move-rows', at: 4, count: 1, to: 2 });
+});
+
+test('SHEET-UNIT-020: font size round-trips, grows its row, and reaches XLSX', () => {
+  const parsed = parseSheetWorkbook(workbook([{ name: 'T', cells: {
+    A1: { value: 'Title', style: { fontSize: 24 } },
+    A2: { value: 'Wrapped text that needs more than one line in this narrow column', style: { fontSize: 16, wrap: true } },
+    A3: 'plain',
+  } }]));
+  assert.equal(parsed.sheets[0].cells.A1.style.fontSize, 24);
+  assert.match(serializeSheetWorkbook(parsed), /"fontSize": 24/);
+  assert.equal(parsed.sheets[0].cells.A3.style, undefined);
+  assert.throws(() => parseSheetWorkbook(workbook([{ name: 'T', cells: { A1: { value: 'x', style: { fontSize: 7 } } } }])), /fontSize/);
+  assert.throws(() => parseSheetWorkbook(workbook([{ name: 'T', cells: { A1: { value: 'x', style: { fontSize: 12.5 } } } }])), /fontSize/);
+  assert.throws(() => parseSheetWorkbook(workbook([{ name: 'T', cells: { A1: { value: 'x', style: { fontSize: 80 } } } }])), /fontSize/);
+
+  const evaluated = evaluateWorkbook(parsed);
+  const heights = sheetRowHeights(parsed.sheets[0], evaluated);
+  assert.equal(heights.get(1), 42, '24 px text needs a 42 px row');
+  assert.ok((heights.get(2) ?? 0) > 28, 'wrapped 16 px text should grow its row');
+  assert.equal(heights.get(3), undefined, 'a default cell keeps the default height');
+  assert.ok(wrappedLineCount('abcdefghij', 96, 24) > wrappedLineCount('abcdefghij', 96, 12));
+
+  const styles = strFromU8(unzipSync(new Uint8Array(workbookToXlsx(parsed)))['xl/styles.xml']);
+  assert.match(styles, /<sz val="18"\/>/);
+  assert.match(styles, /<sz val="12"\/>/);
+
+  const formatted = applySheetOperations(workbook([{ name: 'T', cells: { A1: 'x' } }]), [{ op: 'format', range: 'A1:A1', style: { fontSize: 20 } }]).workbook;
+  assert.equal(formatted.sheets[0].cells.A1.style.fontSize, 20);
+  const cleared = applySheetOperations(serializeSheetWorkbook(formatted), [{ op: 'format', range: 'A1:A1', style: { fontSize: null } }]).workbook;
+  assert.equal(cleared.sheets[0].cells.A1.style, undefined);
+  assert.throws(() => parseSheetOperations([{ op: 'format', range: 'A1:A1', style: { fontSize: 5 } }]), /fontSize/);
+  assert.throws(() => parseSheetOperations([{ op: 'format', range: 'A1:A1', style: { fontSize: 12.5 } }]), /fontSize/);
 });

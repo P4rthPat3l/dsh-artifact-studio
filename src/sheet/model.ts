@@ -14,7 +14,7 @@
  *           "A1": "Item",
  *           "B2": 1200,
  *           "C2": "=B2*1.2",
- *           "A1:H1": { "style": { "bold": true } }
+ *           "A1:H1": { "style": { "bold": true, "fontSize": 16 } }
  *         },
  *         "columnWidths": { "A": 160 }
  *       }
@@ -67,6 +67,8 @@ export interface SheetStyle {
   italic?: boolean;
   underline?: boolean;
   strike?: boolean;
+  /** The cell text size in pixels at 100% zoom. Omitted uses the editor's 12 px. */
+  fontSize?: number;
   align?: HorizontalAlign;
   /** A hex text color such as "#1f2933". */
   color?: string;
@@ -140,7 +142,7 @@ const BAD_SHEET_NAME = /[\\/?*[\]:]/;
 const NUMBER_FORMATS: readonly NumberFormat[] = ['general', 'number', 'integer', 'currency', 'percent', 'date'];
 const ALIGNS: readonly HorizontalAlign[] = ['left', 'center', 'right'];
 
-const STYLE_KEYS = ['bold', 'italic', 'underline', 'strike', 'align', 'color', 'background', 'numberFormat', 'wrap'] as const;
+const STYLE_KEYS = ['bold', 'italic', 'underline', 'strike', 'fontSize', 'align', 'color', 'background', 'numberFormat', 'wrap'] as const;
 const CELL_KEYS = ['value', 'formula', 'style'] as const;
 const SHEET_KEYS = ['name', 'cells', 'columnWidths', 'merges'] as const;
 const WORKBOOK_KEYS = ['schemaVersion', 'sheets'] as const;
@@ -360,6 +362,12 @@ function checkStyle(raw: unknown, at: string): SheetStyle {
     if (typeof value !== 'boolean') throw new SheetError(at + '.' + key + ' must be true or false.');
     style[key] = value;
   }
+  if (raw.fontSize !== undefined) {
+    if (typeof raw.fontSize !== 'number' || !Number.isInteger(raw.fontSize) || raw.fontSize < 8 || raw.fontSize > 72) {
+      throw new SheetError(at + '.fontSize must be a whole number from 8 to 72.');
+    }
+    style.fontSize = raw.fontSize;
+  }
   if (raw.align !== undefined) {
     if (typeof raw.align !== 'string' || !ALIGNS.includes(raw.align as HorizontalAlign)) {
       throw new SheetError(at + '.align must be left, center, or right.');
@@ -406,6 +414,10 @@ export function mergeStyle(base: SheetStyle | undefined, patch: SheetStylePatch)
     if (value === undefined) continue;
     if (value === null || value === false) delete next[key];
     else next[key] = true;
+  }
+  if (patch.fontSize !== undefined) {
+    if (patch.fontSize === null) delete next.fontSize;
+    else next.fontSize = patch.fontSize;
   }
   if (patch.align !== undefined) {
     if (patch.align === null) delete next.align;

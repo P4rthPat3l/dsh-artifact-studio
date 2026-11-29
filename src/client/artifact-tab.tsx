@@ -11,6 +11,7 @@ import {
   IconDownloadOutlineRegular,
   IconEditOutlineRegular,
   IconEllipsisOutlineRegular,
+  IconFullscreenOutlineRegular,
   IconSaveOutlineRegular,
   IconSlidersTwoOutlineRegular,
   IconSparkleRegular,
@@ -41,6 +42,7 @@ import type { Quote } from './review.js';
 import { RebaseDialog } from './rebase-dialog.jsx';
 import { TransferDialog } from './transfer-dialog.jsx';
 import { useHarnessDark } from './theme.js';
+import { canOpenInWorkspace, openInWorkspace } from './workspace.js';
 
 /**
  * A download name from a layer name.
@@ -229,14 +231,14 @@ export function ArtifactTab(props: TabProps) {
   const workspaces = props.useWorkspaces(state => state.items);
   const workspaceName = workspaces.find(item => address?.scope === 'workspace' && item.workspaceId === address.workspaceId)?.title;
   if (address === undefined) return <section className="art-root"><p className="art-note">{props.t('error.notFound')}</p></section>;
-  return <ArtifactBody key={formatArtifactAddress(address)} t={props.t} address={address} useTabInfo={props.useTabInfo} onBack={info.tab.actions?.close} workspaceName={workspaceName} workspaces={workspaces} inputActions={props.inputActions} />;
+  return <ArtifactBody key={formatArtifactAddress(address)} t={props.t} address={address} useTabInfo={props.useTabInfo} onBack={info.tab.actions?.close} workspaceName={workspaceName} workspaces={workspaces} inputActions={props.inputActions} surface="panel" />;
 }
 
 export function ArtifactPanelBody({ t, address, onBack, workspaceName, workspaces, onMoved, inputActions }: {
   t: Translator; address: ArtifactAddress; onBack: () => void; workspaceName?: string;
   workspaces?: readonly WorkspaceItem[]; onMoved?: (address: string) => void; inputActions?: InputActions;
 }) {
-  return <ArtifactBody key={formatArtifactAddress(address)} t={t} address={address} onBack={onBack} workspaceName={workspaceName} workspaces={workspaces} onMoved={onMoved} back inputActions={inputActions} />;
+  return <ArtifactBody key={formatArtifactAddress(address)} t={t} address={address} onBack={onBack} workspaceName={workspaceName} workspaces={workspaces} onMoved={onMoved} back inputActions={inputActions} surface="workspace" />;
 }
 
 interface ArtifactBodyProps {
@@ -249,6 +251,8 @@ interface ArtifactBodyProps {
   onMoved?: (address: string) => void;
   back?: boolean;
   inputActions?: InputActions;
+  /** The full-page Artifacts page or a right-sidebar tab. */
+  surface: 'workspace' | 'panel';
 }
 
 type LeaveAction = () => void | Promise<void>;
@@ -257,7 +261,7 @@ type LeaveAction = () => void | Promise<void>;
 const useNoTab = (): TabInfo | undefined => undefined;
 type Mode = 'view' | 'edit' | 'source';
 
-function ArtifactBody({ t, address, useTabInfo, onBack, workspaceName, workspaces, onMoved, back, inputActions }: ArtifactBodyProps) {
+function ArtifactBody({ t, address, useTabInfo, onBack, workspaceName, workspaces, onMoved, back, inputActions, surface }: ArtifactBodyProps) {
   const { model, state } = useEditor(address);
   const { payload, draft, saving, conflict, failure, failureMessage } = state;
   const where = model.where;
@@ -783,6 +787,9 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
             autoFocus
             anchor={<Button size="sm" className="art-icon-button" aria-label={t('gallery.more')} aria-haspopup="menu" aria-expanded={menu === 'more'} onClick={() => setMenu(menu === 'more' ? null : 'more')}><IconEllipsisOutlineRegular size={14} /></Button>}
           />
+          {type === 'sheet' && surface === 'panel' && !readOnly && canOpenInWorkspace() ? (
+            <IconButton label={t('tab.openFullSheet')} icon={<IconFullscreenOutlineRegular size={16} />} onClick={() => openInWorkspace(address)} />
+          ) : null}
         </div>
       </header>
       {rebasing ? <RebaseDialog t={t} where={where} onClose={() => setRebasing(false)} onApply={rebase} /> : null}
@@ -818,7 +825,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
           id={unpanelled ? undefined : 'art-mode-' + id + '-' + mode + '-panel'}
           aria-labelledby={unpanelled ? undefined : 'art-mode-' + id + '-' + mode}
         >
-          {(type === 'page' || type === 'sheet') && selection !== null && !historyOpen ? <SelectionBar quote={selection.text} askLabel={t('agent.ask')} dismissLabel={t('tab.dismiss')} onAsk={() => void askAgent(selection)} onDismiss={() => setSelection(null)} /> : null}
+          {type === 'page' && selection !== null && !historyOpen ? <SelectionBar quote={selection.text} askLabel={t('agent.ask')} dismissLabel={t('tab.dismiss')} onAsk={() => void askAgent(selection)} onDismiss={() => setSelection(null)} /> : null}
           {type === 'design' && mode !== 'source' && !readOnly && canvasSelection[0] !== undefined ? (
             <LayerBar
               t={t}
@@ -836,7 +843,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
             />
           ) : null}
           {type === 'sheet' ? (
-            <SheetView content={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={selectedPayload.design} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} onNotify={notify} />
+            <SheetView content={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={selectedPayload.design} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} onAskAgent={(quote) => void askAgent({ text: quote, truncated: false })} onNotify={notify} />
           ) : type === 'doc' ? (
             <DocView markdown={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={selectedPayload.design} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} selectionAction={selection === null ? null : <Button size="sm" variant="primary" icon={<IconSparkleRegular size={14} />} onMouseDown={event => event.preventDefault()} onClick={() => void askAgent(selection)}>{t('agent.ask')}</Button>} />
           ) : mode !== 'source' ? (

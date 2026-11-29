@@ -140,12 +140,18 @@ export function sheetToCsv(workbook: SheetWorkbook, evaluated: EvaluatedWorkbook
  */
 export function selectionQuote(workbook: SheetWorkbook, evaluated: EvaluatedWorkbook, sheetName: string, rangeRef: string): string {
   const sheet = sheetOf(workbook, sheetName);
-  const range = parseRangeRef(rangeRef);
+  const single = parseCellRef(rangeRef);
+  const range = parseRangeRef(rangeRef) ?? (single === undefined
+    ? undefined
+    : { row1: single.row, column1: single.column, row2: single.row, column2: single.column });
   if (range === undefined) return sheetName + '!' + rangeRef;
   const results = evaluated.results[sheet.name] ?? {};
   const lastRow = Math.min(range.row2, range.row1 + 19);
   const lastColumn = Math.min(range.column2, range.column1 + 11);
-  const lines: string[] = [sheet.name + '!' + formatRangeRef(range)];
+  const label = range.row1 === range.row2 && range.column1 === range.column2
+    ? formatCellRef(range.row1, range.column1)
+    : formatRangeRef(range);
+  const lines: string[] = [sheet.name + '!' + label];
   for (let row = range.row1; row <= lastRow; row += 1) {
     const values: string[] = [];
     for (let column = range.column1; column <= lastColumn; column += 1) {
@@ -180,12 +186,14 @@ export const SHEET_TEXT_METRICS = {
  * How many lines one cell needs at a given width.
  * @param text the displayed text.
  * @param width the cell width in pixels.
+ * @param fontSize the cell text size in pixels, which scales the character width.
  * @returns the line count, at least one.
  */
-export function wrappedLineCount(text: string, width: number): number {
+export function wrappedLineCount(text: string, width: number, fontSize: number = SHEET_TEXT_METRICS.fontSize): number {
   if (text === '') return 1;
-  const usable = Math.max(SHEET_TEXT_METRICS.characterWidth, width - 12);
-  const perLine = Math.max(1, Math.floor(usable / SHEET_TEXT_METRICS.characterWidth));
+  const characterWidth = SHEET_TEXT_METRICS.characterWidth * (fontSize / SHEET_TEXT_METRICS.fontSize);
+  const usable = Math.max(characterWidth, width - 12);
+  const perLine = Math.max(1, Math.floor(usable / characterWidth));
   let lines = 0;
   for (const paragraph of text.split('\n')) {
     lines += Math.max(1, Math.ceil(paragraph.length / perLine));
@@ -205,7 +213,9 @@ export function sheetRowHeights(sheet: SheetData, evaluated: EvaluatedWorkbook):
   const heights = new Map<number, number>();
   const results = evaluated.results[sheet.name] ?? {};
   for (const [ref, cell] of Object.entries(sheet.cells) as [string, SheetCell][]) {
-    if (cell.style?.wrap !== true) continue;
+    const fontSize = cell.style?.fontSize ?? SHEET_TEXT_METRICS.fontSize;
+    // A row keeps the default height unless it wraps or holds larger text.
+    if (cell.style?.wrap !== true && fontSize === SHEET_TEXT_METRICS.fontSize) continue;
     const index = parseCellRef(ref);
     if (index === undefined) continue;
     const merge = (sheet.merges ?? [])
@@ -221,8 +231,9 @@ export function sheetRowHeights(sheet: SheetData, evaluated: EvaluatedWorkbook):
       }
     }
     const text = results[ref]?.display ?? '';
-    const lines = wrappedLineCount(text, width);
-    const height = Math.min(SHEET_LIMITS.maxRowHeight, Math.max(SHEET_LIMITS.defaultRowHeight, lines * SHEET_TEXT_METRICS.lineHeight + SHEET_TEXT_METRICS.padding));
+    const lines = cell.style?.wrap === true ? wrappedLineCount(text, width, fontSize) : 1;
+    const scale = fontSize / SHEET_TEXT_METRICS.fontSize;
+    const height = Math.min(SHEET_LIMITS.maxRowHeight, Math.max(SHEET_LIMITS.defaultRowHeight, lines * SHEET_TEXT_METRICS.lineHeight * scale + SHEET_TEXT_METRICS.padding));
     const current = heights.get(index.row) ?? SHEET_LIMITS.defaultRowHeight;
     if (height > current) heights.set(index.row, height);
   }

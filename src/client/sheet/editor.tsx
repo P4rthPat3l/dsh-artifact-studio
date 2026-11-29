@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import type { CSSProperties, ClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent } from 'react';
-import { Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
+import type { CSSProperties, ClipboardEvent, KeyboardEvent as ReactKeyboardEvent, MouseEvent as ReactMouseEvent, PointerEvent as ReactPointerEvent, ReactNode } from 'react';
+import { Button, IconChevronDownOutlineRegular, IconCloseOutlineRegular, IconCopyOutlineRegular, IconEllipsisOutlineRegular, IconPlusOutlineRegular, IconSearchOutlineRegular, IconSparkleRegular, IconTrashOutlineRegular, Menu, Modal, Tooltip } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { MenuEntry } from '@deepseek-ai/dsh-client-ui-primitives';
-import { SHEET_LIMITS, columnName, contrastRatio, effectiveTextColor, formatCellRef, formatRangeRef, mergeStyle, parseRangeRef, parseCellRef, parseSheetWorkbook, rangeSize, rangesOverlap, readableTextColor, serializeSheetWorkbook } from '../../sheet/model.js';
+import { SHEET_LIMITS, columnName, contrastRatio, copyStyle, effectiveTextColor, formatCellRef, formatRangeRef, mergeStyle, parseRangeRef, parseCellRef, parseSheetWorkbook, rangeSize, rangesOverlap, readableTextColor, serializeSheetWorkbook, usedBounds } from '../../sheet/model.js';
 import { applySheetOperations } from '../../sheet/operations.js';
 import type { CellRange, NumberFormat, SheetCell, SheetData, SheetStyle, SheetStylePatch, SheetWorkbook } from '../../sheet/model.js';
 import { evaluateWorkbook, formatScalar } from '../../sheet/formula.js';
@@ -142,6 +142,22 @@ function numericText(text: string): number | null {
   return null;
 }
 
+/** Order two displayed values for a sort; blanks stay last in both directions. */
+function compareSortText(left: string, right: string, descending: boolean): number {
+  if (left === '' || right === '') {
+    if (left === right) return 0;
+    return left === '' ? 1 : -1;
+  }
+  const leftNumber = numericText(left);
+  const rightNumber = numericText(right);
+  let order: number;
+  if (leftNumber !== null && rightNumber !== null) order = leftNumber - rightNumber;
+  else if (leftNumber !== null) order = -1;
+  else if (rightNumber !== null) order = 1;
+  else order = left.localeCompare(right, undefined, { numeric: true });
+  return descending ? -order : order;
+}
+
 function typedCell(text: string, style: SheetStyle | undefined): SheetCell | undefined {
   const keepStyle = style === undefined ? {} : { style: { ...style } };
   const trimmed = text.trim();
@@ -235,11 +251,42 @@ function applyStyleToRange(workbook: SheetWorkbook, sheetIndex: number, range: C
   return { schemaVersion: SHEET_SCHEMA_VERSION_LOCAL, sheets };
 }
 
-function clearRange(workbook: SheetWorkbook, sheetIndex: number, range: CellRange): SheetWorkbook {
+/**
+ * Copy one cell over a range. The source style is cloned so later edits cannot
+ * share it; a formula copies verbatim, without relative-reference adjustment.
+ */
+function fillFromCell(workbook: SheetWorkbook, sheetIndex: number, range: CellRange, source: SheetCell | undefined): SheetWorkbook {
   const sheets = workbook.sheets.map((sheet, index) => {
     if (index !== sheetIndex) return sheet;
     const cells = { ...sheet.cells };
-    for (const ref of existingRefsInRange(sheet, range)) delete cells[ref];
+    for (let row = range.row1; row <= range.row2; row += 1) {
+      for (let column = range.column1; column <= range.column2; column += 1) {
+        const ref = formatCellRef(row, column);
+        if (source === undefined || (source.value === undefined && source.formula === undefined && source.style === undefined)) {
+          delete cells[ref];
+          continue;
+        }
+        const next: SheetCell = {};
+        if (source.value !== undefined) next.value = source.value;
+        if (source.formula !== undefined) next.formula = source.formula;
+        if (source.style !== undefined) next.style = copyStyle(source.style);
+        cells[ref] = next;
+      }
+    }
+    return { ...sheet, cells };
+  });
+  return { schemaVersion: SHEET_SCHEMA_VERSION_LOCAL, sheets };
+}
+
+function clearRange(workbook: SheetWorkbook, sheetIndex: number, range: CellRange, hidden?: Set<number> | null): SheetWorkbook {
+  const sheets = workbook.sheets.map((sheet, index) => {
+    if (index !== sheetIndex) return sheet;
+    const cells = { ...sheet.cells };
+    for (const ref of existingRefsInRange(sheet, range)) {
+      const at = parseCellRef(ref);
+      if (at !== undefined && hidden !== undefined && hidden !== null && hidden.has(at.row)) continue;
+      delete cells[ref];
+    }
     return { ...sheet, cells };
   });
   return { schemaVersion: SHEET_SCHEMA_VERSION_LOCAL, sheets };
@@ -341,7 +388,84 @@ function AlignGlyph({ align }: { align: 'left' | 'center' | 'right' }) {
   );
 }
 
+/** The copy glyph: a front sheet lifted off a back one. */
+function CopyGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <rect x="5.5" y="2.5" width="8" height="9" rx="1" />
+      <path d="M10.5 11.5v1a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12.5V6A1.5 1.5 0 0 1 4 4.5h1.5" />
+    </svg>
+  );
+}
+
+/** The cut glyph: a pair of scissors. */
+function CutGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <circle cx="4.5" cy="11.5" r="2" />
+      <circle cx="11.5" cy="11.5" r="2" />
+      <path d="M5.9 10.1 11.5 2.5M10.1 10.1 4.5 2.5" />
+    </svg>
+  );
+}
+
+/** The paste glyph: a clipboard. */
+function PasteGlyph() {
+  return (
+    <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <path d="M5.5 2.5h5v2h-5z" />
+      <path d="M5.5 3.5h-1A1.5 1.5 0 0 0 3 5v8a1.5 1.5 0 0 0 1.5 1.5h7A1.5 1.5 0 0 0 13 13V5a1.5 1.5 0 0 0-1.5-1.5h-1" />
+      <path d="M5.5 7.5h5M5.5 10.5h5" />
+    </svg>
+  );
+}
+
+/** A command-bar control with the shared tooltip. */
+/** The grid glyph for the Data menu: sort, filter, and freeze. */
+function DataGlyph() {
+  return (
+    <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.3" aria-hidden="true">
+      <path d="M2.5 3.5h11M2.5 8h11M2.5 12.5h11M6 3.5v9M10.5 3.5v9" />
+    </svg>
+  );
+}
+
+function CommandButton({ label, disabled, pressed, expanded, text, onClick, children }: {
+  label: string;
+  disabled?: boolean;
+  pressed?: boolean;
+  expanded?: boolean;
+  text?: boolean;
+  onClick: () => void;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip label={label} side="bottom" portal>
+      <Button
+        size="sm"
+        variant="ghost"
+        className={text === true ? 'art-sheet-tool art-sheet-tool-text' : 'art-sheet-tool'}
+        aria-label={label}
+        aria-pressed={pressed}
+        aria-expanded={expanded}
+        disabled={disabled}
+        onClick={onClick}
+      >
+        {children}
+      </Button>
+    </Tooltip>
+  );
+}
+
 const NUMBER_FORMATS = ['general', 'number', 'integer', 'currency', 'percent', 'date'] as const;
+
+/** The text sizes the command bar offers, in pixels at 100% zoom. */
+const FONT_SIZES = [10, 11, 12, 14, 16, 18, 20, 24] as const;
+
+/** Whether a menu id names a number format. */
+function isNumberFormat(value: string): value is NumberFormat {
+  return NUMBER_FORMATS.some((format) => format === value);
+}
 
 /** Literal locale keys keep the coverage check able to find every visible string. */
 const FORMAT_LABELS: Record<NumberFormat, string> = {
@@ -378,7 +502,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const [gridBackground, setGridBackground] = useState<string>();
   const [canUndo, setCanUndo] = useState(false);
   const [canRedo, setCanRedo] = useState(false);
-  const [numberMenu, setNumberMenu] = useState(false);
+  const [commandMenu, setCommandMenu] = useState<'number' | 'insert' | 'delete' | 'fontSize' | 'data' | 'more' | null>(null);
   const [sheetMenu, setSheetMenu] = useState(false);
   const [renaming, setRenaming] = useState<{ index: number; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -390,6 +514,11 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const [replacement, setReplacement] = useState('');
   const [currentMatch, setCurrentMatch] = useState<string | null>(null);
   const [contextMenu, setContextMenu] = useState<{ x: number; y: number } | null>(null);
+  /** Rows hidden by the value filter. It is view state, never stored. */
+  const [filter, setFilter] = useState<{ column: number; value: string } | null>(null);
+  /** Pin column A beside the scrolling columns. It is view state, never stored. */
+  const [freezeColumn, setFreezeColumn] = useState(false);
+  const [askOpen, setAskOpen] = useState(false);
 
   const workbookRef = useRef<SheetWorkbook | null>(workbook);
   const history = useRef<{ past: string[]; future: string[] }>({ past: [], future: [] });
@@ -397,22 +526,57 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const editingRef = useRef<HTMLInputElement | null>(null);
   const findInputRef = useRef<HTMLInputElement | null>(null);
+  const commandBarRef = useRef<HTMLDivElement | null>(null);
+  const frozenColumnRef = useRef<HTMLDivElement | null>(null);
+  const askRef = useRef<HTMLDivElement | null>(null);
+  const askButtonRef = useRef<HTMLButtonElement | null>(null);
+  const askPopoverRef = useRef<HTMLDivElement | null>(null);
+  const moreButtonRef = useRef<HTMLButtonElement | null>(null);
+  const narrowRef = useRef<boolean | null>(null);
+  const compactRef = useRef<boolean | null>(null);
   const dragging = useRef(false);
 
   const sheet = workbook === null ? undefined : sheetAt(workbook, activeSheet);
   const evaluated = useMemo<EvaluatedWorkbook | null>(() => (workbook === null ? null : evaluateWorkbook(workbook)), [workbook]);
   const widths = useMemo(() => widthList(sheet, zoom), [sheet, zoom]);
+  const freezeWidth = freezeColumn ? (widths.widths[0] ?? DEFAULT_COLUMN_WIDTH * zoom) : 0;
+  // A value filter hides non-matching rows, and the geometry gives them zero
+  // height so every position and hit test keeps working.
+  const hiddenRows = useMemo<Set<number> | null>(() => {
+    if (filter === null || sheet === undefined) return null;
+    const results = evaluated?.results[sheet.name] ?? {};
+    const last = Math.max(1, usedBounds(sheet).rows);
+    const hidden = new Set<number>();
+    for (let row = 2; row <= last; row += 1) {
+      const ref = formatCellRef(row, filter.column);
+      const display = results[ref]?.display ?? rawCellText(sheet.cells[ref]);
+      if (display !== filter.value) hidden.add(row);
+    }
+    return hidden;
+  }, [filter, sheet, evaluated]);
+  const isRowHidden = useCallback((row: number): boolean => hiddenRows !== null && hiddenRows.has(row), [hiddenRows]);
+  /** The nearest visible row in a direction, falling back the other way at the edge. */
+  const visibleRow = (row: number, direction: 1 | -1): number => {
+    let next = clamp(row, 1, SHEET_LIMITS.maxRows);
+    while (next >= 1 && next <= SHEET_LIMITS.maxRows && isRowHidden(next)) next += direction;
+    if (next < 1 || next > SHEET_LIMITS.maxRows) {
+      next = clamp(next, 1, SHEET_LIMITS.maxRows);
+      while (next >= 1 && next <= SHEET_LIMITS.maxRows && isRowHidden(next)) next -= direction;
+    }
+    return clamp(next, 1, SHEET_LIMITS.maxRows);
+  };
   const rowStarts = useMemo(() => {
     const extra = sheet === undefined || evaluated === null ? new Map<number, number>() : sheetRowHeights(sheet, evaluated);
     const starts = new Array<number>(SHEET_LIMITS.maxRows + 1);
     let top = 0;
     for (let row = 1; row <= SHEET_LIMITS.maxRows; row += 1) {
       starts[row - 1] = top;
+      if (hiddenRows !== null && row > 1 && hiddenRows.has(row)) continue;
       top += (extra.get(row) ?? SHEET_LIMITS.defaultRowHeight) * zoom;
     }
     starts[SHEET_LIMITS.maxRows] = top;
     return starts;
-  }, [sheet, evaluated, zoom]);
+  }, [sheet, evaluated, zoom, hiddenRows]);
   const rowTop = (row: number): number => rowStarts[clamp(row, 1, SHEET_LIMITS.maxRows) - 1] ?? 0;
   const rowHeightAt = (row: number): number => {
     const index = clamp(row, 1, SHEET_LIMITS.maxRows) - 1;
@@ -426,7 +590,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
       if ((rowStarts[middle] ?? 0) <= y) low = middle;
       else high = middle - 1;
     }
-    return low + 1;
+    return visibleRow(low + 1, 1);
   };
   const range = useMemo(() => rangeOf(selection), [selection]);
   const mergedRanges = useMemo<CellRange[]>(
@@ -442,9 +606,34 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const activeResult = evaluated === null || sheet === undefined ? undefined : evaluated.results[sheet.name]?.[activeRef];
   const activeStyle = activeCell?.style;
   const selectedText = rangeText(range);
-  const matches = useMemo(() => findSheetMatches(sheet, findQuery, mergedRanges), [sheet, findQuery, mergedRanges]);
+  const visibleFindMatches = useCallback(
+    (query: string): SheetMatch[] => findSheetMatches(sheet, query, mergedRanges).filter((match) => !isRowHidden(match.row)),
+    [sheet, mergedRanges, isRowHidden],
+  );
+  const matches = useMemo(() => visibleFindMatches(findQuery), [visibleFindMatches, findQuery]);
   const matchRefs = useMemo(() => new Set(matches.map((match) => match.ref)), [matches]);
+  // The distinct non-empty values of the active column, for the Filter menu.
+  const filterChoices = useMemo<string[]>(() => {
+    if (sheet === undefined) return [];
+    const results = evaluated?.results[sheet.name] ?? {};
+    const last = Math.max(1, usedBounds(sheet).rows);
+    const values = new Set<string>();
+    for (let row = 2; row <= last; row += 1) {
+      const ref = formatCellRef(row, selection.focus.column);
+      const display = results[ref]?.display ?? rawCellText(sheet.cells[ref]);
+      if (display !== '') values.add(display);
+    }
+    return [...values].sort((left, right) => left.localeCompare(right, undefined, { numeric: true })).slice(0, 12);
+  }, [sheet, evaluated, selection.focus.column]);
   const currentMatchIndex = currentMatch === null ? -1 : matches.findIndex((match) => match.ref === currentMatch);
+  // The agent popover and the selection report use one bounded quote.
+  const liveQuote = useMemo(() => {
+    if (workbook === null || evaluated === null || sheet === undefined) return '';
+    const empty = activeCell === undefined && activeResult === undefined;
+    if (rangeSize(range) === 1 && empty) return '';
+    const ref = rangeSize(range) === 1 ? formatCellRef(range.row1, range.column1) : formatRangeRef(range);
+    return selectionQuote(workbook, evaluated, sheet.name, ref);
+  }, [workbook, evaluated, sheet, range, activeCell, activeResult]);
 
   const tokenStyle = useMemo<CSSProperties>(() => {
     if (appearance.design === undefined) return {};
@@ -462,19 +651,6 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const color = effectiveTextColor(style);
     if (style?.background !== undefined || color === undefined || gridBackground === undefined) return color;
     return contrastRatio(color, gridBackground) >= 4.5 ? color : readableTextColor(gridBackground);
-  };
-
-  const selectedDisplayStyle: CSSProperties = {
-    left: widths.starts[range.column1] ?? 0,
-    top: rowTop(range.row1),
-    width: (widths.starts[range.column2 + 1] ?? 0) - (widths.starts[range.column1] ?? 0),
-    height: rowTop(range.row2 + 1) - rowTop(range.row1),
-  };
-  const activeDisplayStyle: CSSProperties = {
-    left: widths.starts[selection.focus.column] ?? 0,
-    top: rowTop(selection.focus.row),
-    width: widths.widths[selection.focus.column] ?? DEFAULT_COLUMN_WIDTH * zoom,
-    height: rowHeightAt(selection.focus.row),
   };
 
   const pushHistory = (before: string): void => {
@@ -506,6 +682,9 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     setError(parsed.error);
     setEditing(null);
     setActiveSheet(0);
+    setFilter(null);
+    setFreezeColumn(false);
+    setAskOpen(false);
     setSelection({ anchor: { row: 1, column: 0 }, focus: { row: 1, column: 0 } });
     history.current = { past: [], future: [] };
     setCanUndo(false);
@@ -543,6 +722,40 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     setBarDraft(rawCellText(activeCell));
   }, [activeSheet, activeCell, editing, selection.focus.row, selection.focus.column]);
 
+  // The container queries hide the clipboard at 760 px and the other groups at
+  // 520 px. Close an open menu and hand focus to the visible More button.
+  useEffect(() => {
+    const bar = commandBarRef.current;
+    if (bar === null) return undefined;
+    const host = bar.closest<HTMLElement>('.art-root') ?? bar;
+    const measure = (): void => {
+      const narrow = host.clientWidth <= 520;
+      const compact = host.clientWidth <= 760;
+      if (narrowRef.current === null) {
+        narrowRef.current = narrow;
+        compactRef.current = compact;
+        return;
+      }
+      const narrowChanged = narrow !== narrowRef.current;
+      const compactChanged = compact !== compactRef.current;
+      narrowRef.current = narrow;
+      compactRef.current = compact;
+      if (!narrowChanged && !compactChanged) return;
+      setCommandMenu(null);
+      if (!compact) return;
+      const active = document.activeElement;
+      const block = active instanceof HTMLElement ? active.closest<HTMLElement>('.art-sheet-cmd-block') : null;
+      const command = block?.dataset.cmd;
+      const hiddenNow = command === 'clipboard' || (narrow && command !== undefined && command !== 'history' && command !== 'font');
+      if (hiddenNow) moreButtonRef.current?.focus();
+    };
+    measure();
+    if (typeof ResizeObserver === 'undefined') return undefined;
+    const observer = new ResizeObserver(measure);
+    observer.observe(host);
+    return () => observer.disconnect();
+  }, []);
+
   useEffect(() => {
     if (editing === null) return;
     const input = editingRef.current;
@@ -552,14 +765,13 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   }, [editing?.row, editing?.column]);
 
   useEffect(() => {
-    if (workbook === null || evaluated === null || sheet === undefined) return;
-    const empty = activeCell === undefined && activeResult === undefined;
-    live.current.onSelectionText(rangeSize(range) === 1 && empty ? '' : selectionQuote(workbook, evaluated, sheet.name, formatRangeRef(range)));
-  }, [workbook, evaluated, sheet, range, activeCell, activeResult, live]);
+    live.current.onSelectionText(liveQuote);
+  }, [liveQuote, live]);
 
   useEffect(() => {
     setSelection({ anchor: { row: 1, column: 0 }, focus: { row: 1, column: 0 } });
     setEditing(null);
+    setFilter(null);
   }, [activeSheet]);
 
   useEffect(() => {
@@ -567,6 +779,24 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     findInputRef.current?.focus();
     findInputRef.current?.select();
   }, [findOpen]);
+
+  // The popover closes on a pointer outside it, like a menu without a scrim.
+  useEffect(() => {
+    if (!askOpen) return undefined;
+    const close = (event: PointerEvent): void => {
+      const node = askRef.current;
+      if (node !== null && event.target instanceof Node && node.contains(event.target)) return;
+      setAskOpen(false);
+    };
+    document.addEventListener('pointerdown', close);
+    return () => document.removeEventListener('pointerdown', close);
+  }, [askOpen]);
+
+  // A keyboard user lands inside the dialog, so Tab and Escape act on it.
+  useEffect(() => {
+    if (!askOpen) return;
+    askPopoverRef.current?.querySelector<HTMLElement>('button')?.focus();
+  }, [askOpen]);
 
   useEffect(() => {
     if (!findOpen || findQuery === '') return;
@@ -616,6 +846,23 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     return () => element.removeEventListener('wheel', onWheel);
   }, [applyZoom, zoom]);
 
+  // The pinned column sits beside the scrolling pane, so its wheel is forwarded.
+  useEffect(() => {
+    const layer = frozenColumnRef.current;
+    if (layer === null || !freezeColumn) return undefined;
+    const onWheel = (event: WheelEvent): void => {
+      if (event.ctrlKey || event.metaKey) return;
+      const element = scrollRef.current;
+      if (element === null) return;
+      event.preventDefault();
+      const step = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientHeight : 1;
+      if (event.shiftKey) element.scrollLeft += event.deltaY * step;
+      else element.scrollTop += event.deltaY * step;
+    };
+    layer.addEventListener('wheel', onWheel, { passive: false });
+    return () => layer.removeEventListener('wheel', onWheel);
+  }, [freezeColumn]);
+
   const ensureVisible = (target: CellPosition): void => {
     const element = scrollRef.current;
     if (element === null) return;
@@ -623,7 +870,8 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const height = rowHeightAt(target.row);
     if (top < element.scrollTop) element.scrollTop = top;
     else if (top + height > element.scrollTop + element.clientHeight) element.scrollTop = top + height - element.clientHeight;
-    const left = widths.starts[target.column] ?? 0;
+    if (freezeColumn && target.column === 0) return;
+    const left = (widths.starts[target.column] ?? 0) - freezeWidth;
     const width = widths.widths[target.column] ?? DEFAULT_COLUMN_WIDTH * zoom;
     if (left < element.scrollLeft) element.scrollLeft = left;
     else if (left + width > element.scrollLeft + element.clientWidth) element.scrollLeft = left + width - element.clientWidth;
@@ -648,6 +896,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
       case 'end': column = SHEET_LIMITS.maxColumns - 1; break;
       default: break;
     }
+    if (isRowHidden(row)) row = visibleRow(row, row < focus.row ? -1 : 1);
     const target = positionOf(row, column);
     setSelection(extend ? { anchor: selection.anchor, focus: target } : { anchor: target, focus: target });
     ensureVisible(target);
@@ -668,7 +917,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const openFind = (withReplace: boolean): void => {
     setFindOpen(true);
     if (withReplace && editable) setReplaceOpen(true);
-    const target = matchFrom(findSheetMatches(sheet, findQuery, mergedRanges), selection.focus);
+    const target = matchFrom(visibleFindMatches(findQuery), selection.focus);
     if (target !== undefined) revealMatch(target);
   };
 
@@ -680,7 +929,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
 
   const changeFindQuery = (value: string): void => {
     setFindQuery(value);
-    const target = matchFrom(findSheetMatches(sheet, value, mergedRanges), selection.focus);
+    const target = matchFrom(visibleFindMatches(value), selection.focus);
     if (target === undefined) setCurrentMatch(null);
     else revealMatch(target);
   };
@@ -704,7 +953,10 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const replaced = replaceSheetText(text, findQuery, replacement);
     if (replaced === text) return;
     const target = withCell(workbookRef.current, activeSheet, match.row, match.column, typedCell(replaced, cell.style));
-    const next = matchFrom(findSheetMatches(target.sheets[activeSheet], findQuery, mergedRanges), { row: match.row, column: match.column + 1 });
+    const next = matchFrom(
+      findSheetMatches(target.sheets[activeSheet], findQuery, mergedRanges).filter((item) => !isRowHidden(item.row)),
+      { row: match.row, column: match.column + 1 },
+    );
     commit(() => target);
     if (next === undefined) setCurrentMatch(null);
     else revealMatch(next);
@@ -793,6 +1045,84 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     applyPatch({ [key]: activePressed(key) ? null : true });
   };
 
+  const clearFormatting = (): void => {
+    applyPatch({ bold: null, italic: null, underline: null, strike: null, fontSize: null, align: null, color: null, background: null, numberFormat: null, wrap: null });
+  };
+
+  /**
+   * The rows a sort moves: the selected row range, or the used table below row 1
+   * for a one-cell or whole-column selection. Every used column moves with its
+   * row, so a sort cannot separate a row's cells.
+   */
+  const sortRows = (): { row1: number; row2: number; column2: number } | null => {
+    if (sheet === undefined) return null;
+    const bounds = usedBounds(sheet);
+    const lastRow = Math.max(1, bounds.rows);
+    const wholeTable = range.row1 === 1 || range.row2 === range.row1;
+    const row1 = wholeTable ? 2 : clamp(range.row1, 2, lastRow);
+    const row2 = wholeTable ? lastRow : clamp(range.row2, 2, lastRow);
+    return row2 - row1 >= 1 ? { row1, row2, column2: Math.max(0, bounds.columns - 1) } : null;
+  };
+
+  /**
+   * Sort the selected rows, or the whole table below the header row when one
+   * cell is selected, by the active column. Cells move verbatim, so a formula
+   * does not adjust its references, the same rule as the fill handle.
+   */
+  const sortData = (descending: boolean): void => {
+    if (sheet === undefined || !editable) return;
+    const target = sortRows();
+    if (target === null) return;
+    if (mergedRanges.some((item) => rangesOverlap(item, { row1: target.row1, column1: 0, row2: target.row2, column2: target.column2 }))) {
+      live.current.notify(t('sheet.sortMerged'));
+      return;
+    }
+    const keyColumn = clamp(selection.focus.column, 0, target.column2);
+    const results = evaluated?.results[sheet.name] ?? {};
+    const ordered: number[] = [];
+    for (let row = target.row1; row <= target.row2; row += 1) ordered.push(row);
+    ordered.sort((left, right) => compareSortText(
+      results[formatCellRef(left, keyColumn)]?.display ?? '',
+      results[formatCellRef(right, keyColumn)]?.display ?? '',
+      descending,
+    ));
+    setFilter(null);
+    const targetSheet = activeSheet;
+    commit(current => {
+      const source = current.sheets[targetSheet];
+      if (source === undefined) return current;
+      const cells = { ...source.cells };
+      const blocks: Map<number, SheetCell>[] = ordered.map((row) => {
+        const block = new Map<number, SheetCell>();
+        for (let column = 0; column <= target.column2; column += 1) {
+          const ref = formatCellRef(row, column);
+          const cell = cells[ref];
+          if (cell !== undefined) {
+            block.set(column, cell);
+            delete cells[ref];
+          }
+        }
+        return block;
+      });
+      for (let index = 0; index < ordered.length; index += 1) {
+        const block = blocks[index];
+        if (block === undefined) continue;
+        for (const [column, cell] of block) cells[formatCellRef(target.row1 + index, column)] = cell;
+      }
+      return { ...current, sheets: current.sheets.map((item, index) => (index === targetSheet ? { ...item, cells } : item)) };
+    });
+  };
+
+  /** Show only the rows whose active-column value matches, or clear the filter. */
+  const applyFilter = (next: { column: number; value: string } | null): void => {
+    setCommandMenu(null);
+    setEditing(null);
+    setFilter(next);
+    setSelection({ anchor: { row: 1, column: 0 }, focus: { row: 1, column: 0 } });
+    const element = scrollRef.current;
+    if (element !== null) element.scrollTop = 0;
+  };
+
   const undo = (): void => {
     const past = history.current.past;
     const json = past.pop();
@@ -824,6 +1154,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const rows: string[] = [];
     const lastRow = Math.min(range.row2, range.row1 + 1999);
     for (let row = range.row1; row <= lastRow; row += 1) {
+      if (isRowHidden(row)) continue;
       const values: string[] = [];
       for (let column = range.column1; column <= range.column2; column += 1) values.push(rawCellText(sheet.cells[formatCellRef(row, column)]));
       rows.push(values.join('\t'));
@@ -841,7 +1172,7 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     event.clipboardData.setData('text/plain', selectionTsv());
     const targetSheet = activeSheet;
     const selectedRange = range;
-    commit(current => clearRange(current, targetSheet, selectedRange));
+    commit(current => clearRange(current, targetSheet, selectedRange, hiddenRows));
   };
 
   const pasteText = (text: string): void => {
@@ -866,7 +1197,22 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const clearSelection = (): void => {
     const targetSheet = activeSheet;
     const selectedRange = range;
-    commit(current => clearRange(current, targetSheet, selectedRange));
+    commit(current => clearRange(current, targetSheet, selectedRange, hiddenRows));
+  };
+
+  /** Close the ask popover, optionally returning focus to its trigger. */
+  const closeAsk = (focusTrigger: boolean): void => {
+    setAskOpen(false);
+    if (focusTrigger) askButtonRef.current?.focus();
+  };
+
+  const copyQuote = async (): Promise<void> => {
+    try {
+      await navigator.clipboard.writeText(liveQuote);
+      live.current.notify(t('action.copied'));
+    } catch {
+      live.current.notify(t('sheet.copyFailed'));
+    }
   };
 
   const copyToClipboard = async (): Promise<void> => {
@@ -908,6 +1254,9 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
    */
   const applyStructure = (operation: Record<string, unknown>, after?: () => void): void => {
     try {
+      // Rows move under the filter; hiding the wrong cells after the edit is worse
+      // than asking the user to filter again.
+      setFilter(null);
       commit(current => runOperations(current, [operation]));
       after?.();
     } catch (error) {
@@ -964,8 +1313,13 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const element = scrollRef.current;
     if (element === null) return;
     const rect = element.getBoundingClientRect();
+    const offset = freezeColumn ? freezeWidth : 0;
+    const pinned = freezeColumn && selection.focus.column === 0;
+    // The scroll pane starts after a pinned column A, so its own left edge is
+    // row-header-right + A. A pinned cell never subtracts the scroll offset.
+    const columnLeft = pinned ? 0 : (widths.starts[selection.focus.column] ?? 0) - offset;
     setContextMenu({
-      x: rect.left + (widths.starts[selection.focus.column] ?? 0) - element.scrollLeft + 12,
+      x: rect.left - offset + columnLeft - (pinned ? 0 : element.scrollLeft) + 12,
       y: rect.top + rowTop(selection.focus.row) - element.scrollTop + rowHeightAt(selection.focus.row),
     });
   };
@@ -1117,9 +1471,9 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     const element = scrollRef.current;
     if (element === null) return null;
     const rect = element.getBoundingClientRect();
-    const x = clientX - rect.left + element.scrollLeft;
+    const x = clientX - rect.left + element.scrollLeft + (freezeColumn ? freezeWidth : 0);
     const y = clientY - rect.top + element.scrollTop;
-    if (x < 0 || y < 0) return null;
+    if (x < 0 || y < 0 || y >= (rowStarts[SHEET_LIMITS.maxRows] ?? 0)) return null;
     const row = clamp(rowAt(y), 1, SHEET_LIMITS.maxRows);
     const column = columnAt(widths.starts, x);
     const merge = mergeCovering(row, column);
@@ -1150,6 +1504,40 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   const onPointerUp = (event: ReactPointerEvent<HTMLDivElement>): void => {
     dragging.current = false;
     if (event.currentTarget.hasPointerCapture(event.pointerId)) event.currentTarget.releasePointerCapture(event.pointerId);
+  };
+
+  /**
+   * The width that fits the column's widest displayed line. The estimate uses
+   * the same character width as wrapped-row height, with room for bold text and
+   * the cell padding.
+   */
+  const columnFitWidth = (column: number): number => {
+    if (sheet === undefined) return SHEET_LIMITS.defaultColumnWidth;
+    const results = evaluated?.results[sheet.name] ?? {};
+    const last = Math.max(1, usedBounds(sheet).rows);
+    let widest = 0;
+    for (let row = 1; row <= last; row += 1) {
+      if (mergeCovering(row, column) !== undefined) continue;
+      const ref = formatCellRef(row, column);
+      const cell = sheet.cells[ref];
+      const display = results[ref]?.display ?? rawCellText(cell);
+      if (display === '') continue;
+      const size = cell?.style?.fontSize ?? SHEET_TEXT_METRICS.fontSize;
+      const weight = cell?.style?.bold === true ? 1.05 : 1;
+      const longest = display.split('\n').reduce((value, line) => Math.max(value, line.length), 0);
+      const width = longest * SHEET_TEXT_METRICS.characterWidth * (size / SHEET_TEXT_METRICS.fontSize) * weight;
+      if (width > widest) widest = width;
+    }
+    if (widest === 0) return SHEET_LIMITS.defaultColumnWidth;
+    return clamp(Math.ceil(widest) + 16, SHEET_LIMITS.minColumnWidth, SHEET_LIMITS.maxColumnWidth);
+  };
+
+  /** Fit a column from its boundary, the double-click gesture Sheets uses. */
+  const fitColumn = (column: number): void => {
+    if (!editable) return;
+    const targetSheet = activeSheet;
+    const width = columnFitWidth(column);
+    commit(current => setColumnWidthInWorkbook(current, targetSheet, column, width));
   };
 
   const beginColumnResize = (event: ReactPointerEvent<HTMLSpanElement>, column: number): void => {
@@ -1189,6 +1577,11 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   }, [widths, columnDrag, zoom]);
 
   const displayWidths = displayedWidths;
+  // The frozen first column leaves the scroll pane, so every body position and
+  // hit test is measured from column B and the frozen layer renders column A.
+  const bodyOffset = freezeColumn ? (displayedWidths.widths[0] ?? DEFAULT_COLUMN_WIDTH * zoom) : 0;
+  const bodyViewportWidth = Math.max(120, viewport.width - bodyOffset);
+  const firstBodyColumn = freezeColumn ? 1 : 0;
 
   const addSheet = (): void => {
     if (workbook === null || !editable) return;
@@ -1251,60 +1644,296 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
 
   const rowStart = Math.max(0, rowAt(scroll.top) - 2);
   const rowEnd = Math.min(SHEET_LIMITS.maxRows - 1, rowAt(scroll.top + viewport.height) + 1);
-  const columnStart = Math.max(0, columnAt(displayWidths.starts, scroll.left) - 1);
-  const columnEnd = Math.min(SHEET_LIMITS.maxColumns - 1, columnAt(displayWidths.starts, scroll.left + viewport.width) + 1);
-  const canvasWidth = displayWidths.total;
+  const columnStart = Math.max(firstBodyColumn, columnAt(displayWidths.starts, scroll.left + bodyOffset) - 1);
+  const columnEnd = Math.min(SHEET_LIMITS.maxColumns - 1, columnAt(displayWidths.starts, scroll.left + bodyOffset + bodyViewportWidth) + 1);
+  const canvasWidth = Math.max(0, displayWidths.total - bodyOffset);
   const canvasHeight = rowStarts[SHEET_LIMITS.maxRows] ?? 0;
+  const maxScrollLeft = Math.max(0, canvasWidth - bodyViewportWidth);
+  const showHScroll = maxScrollLeft > 1;
+  const hThumbWidth = showHScroll ? Math.max(40, (bodyViewportWidth * bodyViewportWidth) / canvasWidth) : 0;
+  const hThumbLeft = showHScroll ? (Math.min(scroll.left, maxScrollLeft) / maxScrollLeft) * (bodyViewportWidth - hThumbWidth) : 0;
 
-  const visibleCells = [];
-  for (let rowIndex = rowStart; rowIndex <= rowEnd; rowIndex += 1) {
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (element !== null) element.scrollLeft = Math.min(element.scrollLeft, maxScrollLeft);
+  }, [freezeColumn, maxScrollLeft, bodyViewportWidth]);
+
+  const setHorizontalScroll = (left: number): void => {
+    const element = scrollRef.current;
+    if (element !== null) element.scrollLeft = clamp(left, 0, maxScrollLeft);
+  };
+
+  const onHScrollPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button > 0) return;
+    event.preventDefault();
+    const track = event.currentTarget;
+    if (event.target === track) {
+      const rect = track.getBoundingClientRect();
+      const ratio = clamp((event.clientX - rect.left - hThumbWidth / 2) / Math.max(1, bodyViewportWidth - hThumbWidth), 0, 1);
+      setHorizontalScroll(ratio * maxScrollLeft);
+      return;
+    }
+    const startX = event.clientX;
+    const startLeft = scroll.left;
+    const rangePx = Math.max(1, bodyViewportWidth - hThumbWidth);
+    const move = (moveEvent: PointerEvent): void => {
+      setHorizontalScroll(startLeft + ((moveEvent.clientX - startX) / rangePx) * maxScrollLeft);
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const onFillPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button > 0 || !editable) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const anchor = selection.anchor;
+    const start = range;
+    let current = selection.focus;
+    const move = (moveEvent: PointerEvent): void => {
+      const cell = cellFromPoint(moveEvent.clientX, moveEvent.clientY);
+      if (cell === null) return;
+      if (cell.row === current.row && cell.column === current.column) return;
+      current = cell;
+      setSelection({ anchor, focus: cell });
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      if (current.row <= start.row2 && current.column <= start.column2) return;
+      const target = rangeOf({ anchor, focus: current });
+      const source = sheet?.cells[formatCellRef(anchor.row, anchor.column)];
+      const targetSheet = activeSheet;
+      commit(currentWorkbook => fillFromCell(currentWorkbook, targetSheet, target, source));
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+
+  const bandColumn1 = Math.max(range.column1, firstBodyColumn);
+  const frozenSelectedStyle: CSSProperties | null = range.row1 === 1 && bandColumn1 <= range.column2 ? {
+    left: (displayWidths.starts[bandColumn1] ?? 0) - bodyOffset,
+    top: 0,
+    width: (displayWidths.starts[range.column2 + 1] ?? 0) - (displayWidths.starts[bandColumn1] ?? 0),
+    height: rowHeightAt(1),
+  } : null;
+  const frozenActiveStyle: CSSProperties | null = selection.focus.row === 1 && selection.focus.column >= firstBodyColumn ? {
+    left: (displayWidths.starts[selection.focus.column] ?? 0) - bodyOffset,
+    top: 0,
+    width: displayWidths.widths[selection.focus.column] ?? DEFAULT_COLUMN_WIDTH * zoom,
+    height: rowHeightAt(1),
+  } : null;
+  const bodyColumn1 = Math.max(range.column1, firstBodyColumn);
+  const selectedDisplayStyle: CSSProperties | null = bodyColumn1 <= range.column2 ? {
+    left: (displayWidths.starts[bodyColumn1] ?? 0) - bodyOffset,
+    top: rowTop(range.row1),
+    width: (displayWidths.starts[range.column2 + 1] ?? 0) - (displayWidths.starts[bodyColumn1] ?? 0),
+    height: rowTop(range.row2 + 1) - rowTop(range.row1),
+  } : null;
+  const activeDisplayStyle: CSSProperties | null = selection.focus.column >= firstBodyColumn ? {
+    left: (displayWidths.starts[selection.focus.column] ?? 0) - bodyOffset,
+    top: rowTop(selection.focus.row),
+    width: displayWidths.widths[selection.focus.column] ?? DEFAULT_COLUMN_WIDTH * zoom,
+    height: rowHeightAt(selection.focus.row),
+  } : null;
+  const showFrozenSelection = freezeColumn && range.column1 === 0;
+  const frozenColumnSelectedStyle: CSSProperties | null = showFrozenSelection && range.row2 >= 2 ? {
+    left: 0,
+    width: bodyOffset,
+    top: rowTop(Math.max(range.row1, 2)),
+    height: rowTop(range.row2 + 1) - rowTop(Math.max(range.row1, 2)),
+  } : null;
+  const frozenColumnActiveStyle: CSSProperties | null = freezeColumn && selection.focus.column === 0 && selection.focus.row >= 2 ? {
+    left: 0,
+    width: bodyOffset,
+    top: rowTop(selection.focus.row),
+    height: rowHeightAt(selection.focus.row),
+  } : null;
+
+  const onFrozenPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button > 0) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input') !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (editing !== null) commitEdit(null);
+    const rect = event.currentTarget.getBoundingClientRect();
+    const columnAtPointer = (clientX: number): number => columnAt(displayWidths.starts, clientX - rect.left + bodyOffset);
+    const column = columnAtPointer(event.clientX);
+    const merge = mergeCovering(1, column);
+    const target = positionOf(1, merge?.column1 ?? column);
+    const anchor = event.shiftKey ? selection.anchor : target;
+    setSelection({ anchor, focus: target });
+    scrollRef.current?.focus();
+    const move = (moveEvent: PointerEvent): void => {
+      const next = columnAtPointer(moveEvent.clientX);
+      const covered = mergeCovering(1, next);
+      setSelection({ anchor, focus: positionOf(1, covered?.column1 ?? next) });
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  const onFrozenDoubleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (!editable) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input') !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const column = columnAt(displayWidths.starts, event.clientX - rect.left + bodyOffset);
+    const merge = mergeCovering(1, column);
+    beginEdit(1, merge?.column1 ?? column);
+  };
+  const onFrozenContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (workbook === null) return;
+    if (editing !== null) commitEdit(null);
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = event.currentTarget.getBoundingClientRect();
+    const column = columnAt(displayWidths.starts, event.clientX - rect.left + bodyOffset);
+    const merge = mergeCovering(1, column);
+    const target = { row: 1, column: merge?.column1 ?? column };
+    setSelection({ anchor: target, focus: target });
+    setContextMenu({ x: event.clientX, y: event.clientY });
+  };
+
+  /** The sheet row under a pointer in the frozen column, or null below the last row. */
+  const frozenRowAt = (clientY: number): number | null => {
+    const layer = frozenColumnRef.current;
+    if (layer === null) return null;
+    const y = clientY - layer.getBoundingClientRect().top;
+    if (y < rowHeightAt(1)) return 1;
+    const contentY = y + (scrollRef.current?.scrollTop ?? 0);
+    if (contentY >= (rowStarts[SHEET_LIMITS.maxRows] ?? 0)) return null;
+    return clamp(rowAt(contentY), 2, SHEET_LIMITS.maxRows);
+  };
+  const onFrozenColumnPointerDown = (event: ReactPointerEvent<HTMLDivElement>): void => {
+    if (event.button > 0) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input') !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (editing !== null) commitEdit(null);
+    const row = frozenRowAt(event.clientY);
+    if (row === null) return;
+    const target = positionOf(row, 0);
+    const anchor = event.shiftKey ? selection.anchor : target;
+    setSelection({ anchor, focus: target });
+    scrollRef.current?.focus();
+    const move = (moveEvent: PointerEvent): void => {
+      const next = frozenRowAt(moveEvent.clientY);
+      if (next !== null) setSelection({ anchor, focus: positionOf(next, 0) });
+    };
+    const up = (): void => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+  };
+  const onFrozenColumnDoubleClick = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (!editable) return;
+    if (event.target instanceof HTMLElement && event.target.closest('input') !== null) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const row = frozenRowAt(event.clientY);
+    if (row !== null) beginEdit(row, 0);
+  };
+  const onFrozenColumnContextMenu = (event: ReactMouseEvent<HTMLDivElement>): void => {
+    if (workbook === null) return;
+    if (editing !== null) commitEdit(null);
+    event.preventDefault();
+    event.stopPropagation();
+    const row = frozenRowAt(event.clientY);
+    if (row === null) return;
+    const target = { row, column: 0 };
+    setSelection({ anchor: target, focus: target });
+    setContextMenu({ x: event.clientX, y: event.clientY });
+  };
+
+
+  const cellNode = (rowIndex: number, columnIndex: number, top: number, left?: number): ReactNode => {
+    const ref = formatCellRef(rowIndex + 1, columnIndex);
+    const merge = mergeCovering(rowIndex + 1, columnIndex);
+    if (merge !== undefined && (merge.row1 !== rowIndex + 1 || merge.column1 !== columnIndex)) return null;
+    const cell = sheet?.cells[ref];
+    const result = sheet === undefined || evaluated === null ? undefined : evaluated.results[sheet.name]?.[ref];
+    const display = result?.display ?? '';
+    const style = cell?.style;
+    const cellStyle: CSSProperties = {
+      left: left ?? (displayWidths.starts[columnIndex] ?? 0) - bodyOffset,
+      top,
+      width: merge === undefined
+        ? displayWidths.widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH * zoom
+        : (displayWidths.starts[merge.column2 + 1] ?? 0) - (displayWidths.starts[merge.column1] ?? 0),
+      height: merge === undefined ? rowHeightAt(rowIndex + 1) : rowTop(merge.row2 + 1) - rowTop(merge.row1),
+    };
+    const fontScale = (style?.fontSize ?? SHEET_TEXT_METRICS.fontSize) / SHEET_TEXT_METRICS.fontSize;
+    cellStyle.fontSize = String(SHEET_TEXT_METRICS.fontSize * fontScale * zoom) + 'px';
+    cellStyle.lineHeight = String(SHEET_TEXT_METRICS.lineHeight * fontScale * zoom) + 'px';
+    if (style?.wrap === true) {
+      cellStyle.whiteSpace = 'pre-wrap';
+      cellStyle.overflowWrap = 'anywhere';
+    }
+    // A merge taller than the viewport cannot centre its text: centred text
+    // would sit hundreds of pixels below the visible top edge.
+    if (merge !== undefined && merge.row2 > merge.row1) cellStyle.alignItems = 'flex-start';
+    const textColor = panelTextColor(style);
+    if (textColor !== undefined) cellStyle.color = textColor;
+    if (style?.background !== undefined) cellStyle.background = style.background;
+    if (style?.bold === true) cellStyle.fontWeight = 600;
+    if (style?.italic === true) cellStyle.fontStyle = 'italic';
+    if (style?.underline === true || style?.strike === true) cellStyle.textDecoration = (style.underline === true ? 'underline ' : '') + (style.strike === true ? 'line-through' : '');
+    if (style?.align !== undefined) cellStyle.textAlign = style.align;
+    else if (typeof result?.value === 'number') cellStyle.textAlign = 'right';
+    return (
+      <div
+        className="art-sheet-cell"
+        key={ref}
+        style={cellStyle}
+        role="gridcell"
+        aria-rowindex={rowIndex + 1}
+        aria-colindex={columnIndex + 1}
+        data-cell={ref}
+        data-match={matchRefs.has(ref) ? (ref === currentMatch ? 'current' : 'true') : undefined}
+      >
+        {display}
+      </div>
+    );
+  };
+
+  const frozenCells: ReactNode[] = [];
+  for (let columnIndex = Math.max(firstBodyColumn, columnStart); columnIndex <= columnEnd; columnIndex += 1) {
+    const node = cellNode(0, columnIndex, 0);
+    if (node !== null) frozenCells.push(node);
+  }
+  const visibleCells: ReactNode[] = [];
+  for (let rowIndex = Math.max(1, rowStart); rowIndex <= rowEnd; rowIndex += 1) {
+    if (isRowHidden(rowIndex + 1)) continue;
     for (let columnIndex = columnStart; columnIndex <= columnEnd; columnIndex += 1) {
-      const ref = formatCellRef(rowIndex + 1, columnIndex);
-      const merge = mergeCovering(rowIndex + 1, columnIndex);
-      if (merge !== undefined && (merge.row1 !== rowIndex + 1 || merge.column1 !== columnIndex)) continue;
-      const cell = sheet?.cells[ref];
-      const result = sheet === undefined || evaluated === null ? undefined : evaluated.results[sheet.name]?.[ref];
-      const display = result?.display ?? '';
-      const style = cell?.style;
-      const cellStyle: CSSProperties = {
-        left: displayWidths.starts[columnIndex] ?? 0,
-        top: rowTop(rowIndex + 1),
-        width: merge === undefined
-          ? displayWidths.widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH * zoom
-          : (displayWidths.starts[merge.column2 + 1] ?? 0) - (displayWidths.starts[merge.column1] ?? 0),
-        height: merge === undefined ? rowHeightAt(rowIndex + 1) : rowTop(merge.row2 + 1) - rowTop(merge.row1),
-      };
-      cellStyle.fontSize = String(SHEET_TEXT_METRICS.fontSize * zoom) + 'px';
-      cellStyle.lineHeight = String(SHEET_TEXT_METRICS.lineHeight * zoom) + 'px';
-      if (style?.wrap === true) {
-        cellStyle.whiteSpace = 'pre-wrap';
-        cellStyle.overflowWrap = 'anywhere';
-      }
-      // A merge taller than the viewport cannot centre its text: centred text
-      // would sit hundreds of pixels below the visible top edge.
-      if (merge !== undefined && merge.row2 > merge.row1) cellStyle.alignItems = 'flex-start';
-      const textColor = panelTextColor(style);
-      if (textColor !== undefined) cellStyle.color = textColor;
-      if (style?.background !== undefined) cellStyle.background = style.background;
-      if (style?.bold === true) cellStyle.fontWeight = 600;
-      if (style?.italic === true) cellStyle.fontStyle = 'italic';
-      if (style?.underline === true || style?.strike === true) cellStyle.textDecoration = (style.underline === true ? 'underline ' : '') + (style.strike === true ? 'line-through' : '');
-      if (style?.align !== undefined) cellStyle.textAlign = style.align;
-      else if (typeof result?.value === 'number') cellStyle.textAlign = 'right';
-      visibleCells.push(
-        <div
-          className="art-sheet-cell"
-          key={ref}
-          style={cellStyle}
-          role="gridcell"
-          aria-rowindex={rowIndex + 1}
-          aria-colindex={columnIndex + 1}
-          data-cell={ref}
-          data-match={matchRefs.has(ref) ? (ref === currentMatch ? 'current' : 'true') : undefined}
-        >
-          {display}
-        </div>,
-      );
+      const node = cellNode(rowIndex, columnIndex, rowTop(rowIndex + 1));
+      if (node !== null) visibleCells.push(node);
+    }
+  }
+  const frozenColumnCells: ReactNode[] = [];
+  if (freezeColumn) {
+    for (let rowIndex = Math.max(1, rowStart); rowIndex <= rowEnd; rowIndex += 1) {
+      if (isRowHidden(rowIndex + 1)) continue;
+      const node = cellNode(rowIndex, 0, rowTop(rowIndex + 1), 0);
+      if (node !== null) frozenColumnCells.push(node);
     }
   }
 
@@ -1312,15 +1941,29 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   for (let columnIndex = columnStart; columnIndex <= columnEnd; columnIndex += 1) {
     const active = columnIndex >= range.column1 && columnIndex <= range.column2;
     columnHeaders.push(
-      <div className="art-sheet-colhead" key={columnIndex} data-active={active ? 'true' : undefined} style={{ left: displayWidths.starts[columnIndex] ?? 0, width: displayWidths.widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH * zoom }} onContextMenu={(event) => onColumnHeaderContextMenu(event, columnIndex)}>
+      <div className="art-sheet-colhead" key={columnIndex} data-active={active ? 'true' : undefined} style={{ left: (displayWidths.starts[columnIndex] ?? 0) - bodyOffset, width: displayWidths.widths[columnIndex] ?? DEFAULT_COLUMN_WIDTH * zoom }} onContextMenu={(event) => onColumnHeaderContextMenu(event, columnIndex)}>
         <button type="button" className="art-sheet-headbutton" aria-label={t('sheet.selectColumn', { name: columnName(columnIndex) })} onClick={() => setSelection({ anchor: { row: 1, column: columnIndex }, focus: { row: SHEET_LIMITS.maxRows, column: columnIndex } })}>{columnName(columnIndex)}</button>
-        {editable ? <span className="art-sheet-resize" role="separator" aria-orientation="vertical" onPointerDown={(event) => beginColumnResize(event, columnIndex)} /> : null}
+        {editable ? (
+          <span
+            className="art-sheet-resize"
+            role="separator"
+            aria-orientation="vertical"
+            title={t('sheet.fitColumn')}
+            onPointerDown={(event) => beginColumnResize(event, columnIndex)}
+            onDoubleClick={(event) => {
+              event.preventDefault();
+              event.stopPropagation();
+              fitColumn(columnIndex);
+            }}
+          />
+        ) : null}
       </div>,
     );
   }
 
   const rowHeaders = [];
-  for (let rowIndex = rowStart; rowIndex <= rowEnd; rowIndex += 1) {
+  for (let rowIndex = Math.max(1, rowStart); rowIndex <= rowEnd; rowIndex += 1) {
+    if (isRowHidden(rowIndex + 1)) continue;
     const active = rowIndex + 1 >= range.row1 && rowIndex + 1 <= range.row2;
     rowHeaders.push(
       <div className="art-sheet-rowhead" key={rowIndex} data-active={active ? 'true' : undefined} style={{ top: rowTop(rowIndex + 1), height: rowHeightAt(rowIndex + 1) }} onContextMenu={(event) => onRowHeaderContextMenu(event, rowIndex + 1)}>
@@ -1388,6 +2031,154 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
   };
 
   const numberEntries: MenuEntry[] = NUMBER_FORMATS.map((format) => ({ id: format, label: t(FORMAT_LABELS[format]) }));
+  const insertEntries: MenuEntry[] = [
+    { id: 'rows-above', label: t('sheet.insertRowsAbove', { count: selectedRowCount, rows: rowWord }), disabled: !editable },
+    { id: 'rows-below', label: t('sheet.insertRowsBelow', { count: selectedRowCount, rows: rowWord }), disabled: !editable || range.row2 >= SHEET_LIMITS.maxRows },
+    { id: 'columns-left', label: t('sheet.insertColumnsLeft', { count: selectedColumnCount, columns: columnWord }), disabled: !editable },
+    { id: 'columns-right', label: t('sheet.insertColumnsRight', { count: selectedColumnCount, columns: columnWord }), disabled: !editable || range.column2 >= SHEET_LIMITS.maxColumns - 1 },
+  ];
+  const deleteEntries: MenuEntry[] = [
+    { id: 'rows', label: t('sheet.deleteRows', { count: selectedRowCount, rows: rowWord }), disabled: !editable },
+    { id: 'columns', label: t('sheet.deleteColumns', { count: selectedColumnCount, columns: columnWord }), disabled: !editable },
+  ];
+  const runInsert = (id: string): void => {
+    setCommandMenu(null);
+    if (id === 'rows-above') insertRows(true, selectedRowCount);
+    else if (id === 'rows-below') insertRows(false, selectedRowCount);
+    else if (id === 'columns-left') insertColumns(true, selectedColumnCount);
+    else if (id === 'columns-right') insertColumns(false, selectedColumnCount);
+  };
+  const runDelete = (id: string): void => {
+    setCommandMenu(null);
+    if (id === 'rows') deleteRows(selectedRowCount);
+    else if (id === 'columns') deleteColumns(selectedColumnCount);
+  };
+  const fontSizeEntries: MenuEntry[] = [
+    ...FONT_SIZES.map((size): MenuEntry => ({
+      id: 'size-' + String(size),
+      label: ((activeStyle?.fontSize ?? SHEET_TEXT_METRICS.fontSize) === size ? '✓ ' : '') + String(size),
+      disabled: !editable,
+    })),
+    { type: 'separator', id: 'size-gap' },
+    { id: 'size-default', label: (activeStyle?.fontSize === undefined ? '✓ ' : '') + t('sheet.fontSizeDefault'), disabled: !editable },
+  ];
+  const runFontSize = (id: string): void => {
+    setCommandMenu(null);
+    if (id === 'size-default') {
+      applyPatch({ fontSize: null });
+      return;
+    }
+    const size = Number(id.slice(5));
+    if (Number.isFinite(size)) applyPatch({ fontSize: size });
+  };
+  const canSort = editable && sortRows() !== null;
+  const filterValue = filter !== null && filter.column === selection.focus.column ? filter.value : '';
+  const dataEntries: MenuEntry[] = [
+    { type: 'label', id: 'data-sort', text: t('sheet.sort') },
+    { id: 'sort-asc', label: t('sheet.sortAsc'), disabled: !canSort },
+    { id: 'sort-desc', label: t('sheet.sortDesc'), disabled: !canSort },
+    { type: 'separator', id: 'data-filter-gap' },
+    { type: 'label', id: 'data-filter', text: t('sheet.filterColumn', { column: columnName(selection.focus.column) }) },
+    { id: 'filter-all', label: (filter === null ? '✓ ' : '') + t('sheet.filterAll') },
+    ...filterChoices.map((value, index): MenuEntry => ({
+      id: 'filter-' + String(index),
+      label: (filterValue === value ? '✓ ' : '') + value,
+    })),
+    { type: 'separator', id: 'data-freeze-gap' },
+    { id: 'freeze-column', label: (freezeColumn ? '✓ ' : '') + t('sheet.freezeFirstColumn') },
+  ];
+  const runDataEntry = (id: string): boolean => {
+    if (id === 'sort-asc' || id === 'sort-desc') {
+      setCommandMenu(null);
+      sortData(id === 'sort-desc');
+      return true;
+    }
+    if (id === 'filter-all') {
+      applyFilter(null);
+      return true;
+    }
+    if (id === 'freeze-column') {
+      setCommandMenu(null);
+      setFreezeColumn(value => !value);
+      return true;
+    }
+    if (id.startsWith('filter-')) {
+      const value = filterChoices[Number(id.slice(7))];
+      if (value !== undefined) applyFilter({ column: selection.focus.column, value });
+      return true;
+    }
+    return false;
+  };
+  const moreEntries: MenuEntry[] = [
+    { type: 'label', id: 'more-clipboard', text: t('sheet.clipboard') },
+    { id: 'cut', label: t('sheet.cut'), disabled: !editable },
+    { id: 'copy', label: t('sheet.copy') },
+    { id: 'paste', label: t('sheet.paste'), disabled: !editable },
+    { type: 'separator', id: 'more-alignment-gap' },
+    { type: 'label', id: 'more-alignment', text: t('sheet.alignment') },
+    { id: 'align-left', label: t('sheet.alignLeft'), disabled: !editable },
+    { id: 'align-center', label: t('sheet.alignCenter'), disabled: !editable },
+    { id: 'align-right', label: t('sheet.alignRight'), disabled: !editable },
+    { id: 'wrap', label: t('sheet.wrap'), disabled: !editable },
+    { type: 'separator', id: 'more-number-gap' },
+    { type: 'label', id: 'more-number', text: t('sheet.numberFormat') },
+    ...NUMBER_FORMATS.map((format): MenuEntry => ({
+      id: 'format-' + format,
+      label: ((activeStyle?.numberFormat ?? 'general') === format ? '✓ ' : '') + t(FORMAT_LABELS[format]),
+      disabled: !editable,
+    })),
+    { type: 'separator', id: 'more-cells-gap' },
+    { type: 'label', id: 'more-cells', text: t('sheet.cells') },
+    { id: 'merge', label: t('sheet.merge'), disabled: !canMerge },
+    { id: 'unmerge', label: t('sheet.unmerge'), disabled: !canUnmerge },
+    { id: 'insert-rows-above', label: t('sheet.insertRowsAbove', { count: selectedRowCount, rows: rowWord }), disabled: !editable },
+    { id: 'insert-rows-below', label: t('sheet.insertRowsBelow', { count: selectedRowCount, rows: rowWord }), disabled: !editable || range.row2 >= SHEET_LIMITS.maxRows },
+    { id: 'insert-columns-left', label: t('sheet.insertColumnsLeft', { count: selectedColumnCount, columns: columnWord }), disabled: !editable },
+    { id: 'insert-columns-right', label: t('sheet.insertColumnsRight', { count: selectedColumnCount, columns: columnWord }), disabled: !editable || range.column2 >= SHEET_LIMITS.maxColumns - 1 },
+    { id: 'delete-rows', label: t('sheet.deleteRows', { count: selectedRowCount, rows: rowWord }), disabled: !editable },
+    { id: 'delete-columns', label: t('sheet.deleteColumns', { count: selectedColumnCount, columns: columnWord }), disabled: !editable },
+    { id: 'clear-contents', label: t('sheet.clearContents'), disabled: !editable },
+    { id: 'clear-formatting', label: t('sheet.clearFormatting'), disabled: !editable },
+    { type: 'separator', id: 'more-data-gap' },
+    { type: 'label', id: 'more-data', text: t('sheet.data') },
+    ...dataEntries,
+    { type: 'separator', id: 'more-find-gap' },
+    { id: 'find', label: t('sheet.find') },
+  ];
+  const runMore = (id: string): void => {
+    setCommandMenu(null);
+    if (id.startsWith('size-')) {
+      runFontSize(id);
+      return;
+    }
+    if (runDataEntry(id)) return;
+    if (id.startsWith('format-')) {
+      const format = id.slice(7);
+      if (isNumberFormat(format)) applyPatch({ numberFormat: format === 'general' ? null : format });
+      return;
+    }
+    switch (id) {
+      case 'cut': void cutToClipboard(); return;
+      case 'copy': void copyToClipboard(); return;
+      case 'paste': void pasteFromClipboard(); return;
+      case 'align-left': applyPatch({ align: 'left' }); return;
+      case 'align-center': applyPatch({ align: 'center' }); return;
+      case 'align-right': applyPatch({ align: 'right' }); return;
+      case 'wrap': applyPatch({ wrap: activeStyle?.wrap === true ? null : true }); return;
+      case 'merge': mergeSelection(); return;
+      case 'unmerge': unmergeSelection(); return;
+      case 'insert-rows-above': insertRows(true, selectedRowCount); return;
+      case 'insert-rows-below': insertRows(false, selectedRowCount); return;
+      case 'insert-columns-left': insertColumns(true, selectedColumnCount); return;
+      case 'insert-columns-right': insertColumns(false, selectedColumnCount); return;
+      case 'delete-rows': deleteRows(selectedRowCount); return;
+      case 'delete-columns': deleteColumns(selectedColumnCount); return;
+      case 'clear-contents': clearSelection(); return;
+      case 'clear-formatting': clearFormatting(); return;
+      case 'find': openFind(false); return;
+      default: return;
+    }
+  };
   const sheetEntries: MenuEntry[] = [
     { id: 'rename', label: t('sheet.renameSheet') },
     { id: 'delete', label: t('sheet.deleteSheet'), danger: true, disabled: workbook === null || workbook.sheets.length <= 1 },
@@ -1398,6 +2189,47 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
     : matches.length === 0
       ? t('sheet.findNoMatch')
       : t('sheet.findMatchOf', { index: Math.max(1, currentMatchIndex + 1), count: matches.length });
+
+  const editorInput = (top: number, left?: number): ReactNode => {
+    if (editing === null) return null;
+    const editingScale = (editingStyle?.fontSize ?? SHEET_TEXT_METRICS.fontSize) / SHEET_TEXT_METRICS.fontSize;
+    return (
+      <input
+        ref={editingRef}
+        className="art-sheet-cell-input"
+        aria-label={t('sheet.editCell', { ref: formatCellRef(editing.row, editing.column) })}
+        style={{
+          left: left ?? (displayWidths.starts[editing.column] ?? 0) - bodyOffset,
+          top,
+          width: displayWidths.widths[editing.column] ?? DEFAULT_COLUMN_WIDTH * zoom,
+          height: rowHeightAt(editing.row),
+          fontSize: String(SHEET_TEXT_METRICS.fontSize * editingScale * zoom) + 'px',
+          fontWeight: editingStyle?.bold === true ? 600 : undefined,
+          fontStyle: editingStyle?.italic === true ? 'italic' : undefined,
+          background: editingStyle?.background,
+          color: panelTextColor(editingStyle),
+        }}
+        value={editing.draft}
+        spellCheck={false}
+        onChange={(event) => setEditing({ ...editing, draft: event.target.value })}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault();
+            commitEdit(event.shiftKey ? 'up' : 'down');
+          } else if (event.key === 'Tab') {
+            event.preventDefault();
+            commitEdit(event.shiftKey ? 'left' : 'right');
+          } else if (event.key === 'Escape') {
+            event.preventDefault();
+            cancelEdit();
+          }
+        }}
+        onBlur={() => {
+          if (editing !== null) commitEdit(null);
+        }}
+      />
+    );
+  };
 
   return (
     <div
@@ -1453,45 +2285,179 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
               if (editing !== null) commitEdit(null);
             }}
           />
-        </div>
-        <div className="art-sheet-formatbar">
-          <Tooltip label={t('sheet.undo')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.undo')} disabled={!editable || !canUndo} onClick={undo}><IconUndo size={16} /></Button></Tooltip>
-          <Tooltip label={t('sheet.redo')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.redo')} disabled={!editable || !canRedo} onClick={redo}><IconRedo size={16} /></Button></Tooltip>
-          <Tooltip label={t('sheet.findAndReplace')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.findAndReplace')} aria-expanded={findOpen} disabled={workbook === null} onClick={() => (findOpen ? closeFind() : openFind(false))}><IconSearchOutlineRegular size={16} /></Button></Tooltip>
-          <span className="art-sheet-divider" aria-hidden="true" />
-          <Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-tool-text" aria-label={t('sheet.bold')} aria-pressed={activePressed('bold')} disabled={!editable} onClick={() => toggleFormat('bold')}><span style={{ fontWeight: 700 }}>B</span></Button>
-          <Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-tool-text" aria-label={t('sheet.italic')} aria-pressed={activePressed('italic')} disabled={!editable} onClick={() => toggleFormat('italic')}><span style={{ fontStyle: 'italic', fontFamily: 'serif' }}>I</span></Button>
-          <Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-tool-text" aria-label={t('sheet.underline')} aria-pressed={activePressed('underline')} disabled={!editable} onClick={() => toggleFormat('underline')}><span style={{ textDecoration: 'underline' }}>U</span></Button>
-          <Tooltip label={t('sheet.wrap')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.wrap')} aria-pressed={activeStyle?.wrap === true} disabled={!editable} onClick={() => applyPatch({ wrap: activeStyle?.wrap === true ? null : true })}><WrapGlyph /></Button></Tooltip>
-          <span className="art-sheet-divider" aria-hidden="true" />
-          <Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.alignLeft')} aria-pressed={activeStyle?.align === 'left'} disabled={!editable} onClick={() => applyPatch({ align: 'left' })}><AlignGlyph align="left" /></Button>
-          <Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.alignCenter')} aria-pressed={activeStyle?.align === 'center'} disabled={!editable} onClick={() => applyPatch({ align: 'center' })}><AlignGlyph align="center" /></Button>
-          <Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.alignRight')} aria-pressed={activeStyle?.align === 'right'} disabled={!editable} onClick={() => applyPatch({ align: 'right' })}><AlignGlyph align="right" /></Button>
-          <span className="art-sheet-divider" aria-hidden="true" />
-          <Tooltip label={t('sheet.merge')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.merge')} disabled={!canMerge} onClick={mergeSelection}><MergeGlyph reverse={false} /></Button></Tooltip>
-          <Tooltip label={t('sheet.unmerge')} side="bottom" portal><Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.unmerge')} disabled={!canUnmerge} onClick={unmergeSelection}><MergeGlyph reverse /></Button></Tooltip>
-          <span className="art-sheet-divider" aria-hidden="true" />
-          <Menu
-            open={numberMenu}
-            onClose={() => setNumberMenu(false)}
-            items={numberEntries}
-            onSelect={(entry) => {
-              setNumberMenu(false);
-              applyPatch({ numberFormat: entry === 'general' ? null : entry as NumberFormat });
+          <div
+            className="art-sheet-ask"
+            ref={askRef}
+            onKeyDown={(event) => {
+              if (!askOpen || event.key !== 'Escape') return;
+              event.preventDefault();
+              event.stopPropagation();
+              closeAsk(true);
             }}
+          >
+            <Button
+              ref={askButtonRef}
+              size="sm"
+              variant="outline"
+              className="art-sheet-ask-button"
+              icon={<IconSparkleRegular size={14} />}
+              aria-label={t('sheet.askAgent')}
+              aria-haspopup="dialog"
+              aria-expanded={askOpen}
+              onClick={() => setAskOpen(open => !open)}
+            >
+              <span className="art-sheet-ask-label">{t('sheet.askAgent')}</span>
+            </Button>
+            {askOpen ? (
+              <div
+                className="art-sheet-ask-popover"
+                ref={askPopoverRef}
+                role="dialog"
+                aria-label={t('sheet.askTitle')}
+              >
+                <div className="art-sheet-ask-head">
+                  <span className="art-sheet-ask-ref">{selectedText}</span>
+                  <Button size="sm" variant="ghost" className="art-sheet-ask-close" aria-label={t('tab.dismiss')} onClick={() => closeAsk(true)}><IconCloseOutlineRegular size={14} /></Button>
+                </div>
+                <pre className="art-sheet-ask-quote">{liveQuote === '' ? t('sheet.askEmpty') : liveQuote}</pre>
+                <p className="art-sheet-ask-hint">{t('sheet.askHint')}</p>
+                <div className="art-sheet-ask-actions">
+                  <Button size="sm" variant="outline" icon={<IconCopyOutlineRegular size={14} />} onClick={() => void copyQuote()}>{t('sheet.copyQuote')}</Button>
+                  <Button size="sm" variant="primary" icon={<IconSparkleRegular size={14} />} onClick={() => { live.current.onAskAgent(liveQuote); setAskOpen(false); }}>{t('sheet.askAdd')}</Button>
+                </div>
+              </div>
+            ) : null}
+          </div>
+        </div>
+        <div className="art-sheet-commandbar" ref={commandBarRef}>
+          <div className="art-sheet-cmd-block" data-cmd="history">
+            <div className="art-sheet-cmd-group">
+              <CommandButton label={t('sheet.undo')} disabled={!editable || !canUndo} onClick={undo}><IconUndo size={16} /></CommandButton>
+              <CommandButton label={t('sheet.redo')} disabled={!editable || !canRedo} onClick={redo}><IconRedo size={16} /></CommandButton>
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="clipboard">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <CommandButton label={t('sheet.cut')} disabled={!editable} onClick={() => void cutToClipboard()}><CutGlyph /></CommandButton>
+              <CommandButton label={t('sheet.copy')} onClick={() => void copyToClipboard()}><CopyGlyph /></CommandButton>
+              <CommandButton label={t('sheet.paste')} disabled={!editable} onClick={() => void pasteFromClipboard()}><PasteGlyph /></CommandButton>
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="font">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <CommandButton text label={t('sheet.bold')} pressed={activePressed('bold')} disabled={!editable} onClick={() => toggleFormat('bold')}><span style={{ fontWeight: 700 }}>B</span></CommandButton>
+              <CommandButton text label={t('sheet.italic')} pressed={activePressed('italic')} disabled={!editable} onClick={() => toggleFormat('italic')}><span style={{ fontStyle: 'italic', fontFamily: 'serif' }}>I</span></CommandButton>
+              <CommandButton text label={t('sheet.underline')} pressed={activePressed('underline')} disabled={!editable} onClick={() => toggleFormat('underline')}><span style={{ textDecoration: 'underline' }}>U</span></CommandButton>
+              <CommandButton text label={t('sheet.strike')} pressed={activePressed('strike')} disabled={!editable} onClick={() => toggleFormat('strike')}><span style={{ textDecoration: 'line-through' }}>S</span></CommandButton>
+              <label className="art-sheet-color" title={t('sheet.textColor')}>
+                <input type="color" aria-label={t('sheet.textColor')} value={activeStyle?.color ?? '#1f2933'} disabled={!editable} onChange={(event) => applyPatch({ color: event.target.value })} />
+                <span className="art-sheet-color-swatch art-sheet-color-letter" style={{ color: activeStyle?.color, background: activeStyle?.color === undefined ? undefined : readableTextColor(activeStyle.color) }} aria-hidden="true">A</span>
+              </label>
+              <label className="art-sheet-color" title={t('sheet.fillColor')}>
+                <input type="color" aria-label={t('sheet.fillColor')} value={activeStyle?.background ?? '#ffffff'} disabled={!editable} onChange={(event) => applyPatch({ background: event.target.value })} />
+                <span className="art-sheet-color-swatch" style={{ background: activeStyle?.background ?? 'transparent' }} aria-hidden="true" />
+              </label>
+              <Menu
+                open={commandMenu === 'fontSize'}
+                onClose={() => setCommandMenu(null)}
+                items={fontSizeEntries}
+                onSelect={runFontSize}
+                align="start"
+                portal
+                autoFocus
+                anchor={<Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-size" aria-label={t('sheet.fontSize')} aria-haspopup="menu" aria-expanded={commandMenu === 'fontSize'} disabled={!editable} onClick={() => setCommandMenu(commandMenu === 'fontSize' ? null : 'fontSize')}>{String(activeStyle?.fontSize ?? SHEET_TEXT_METRICS.fontSize)}</Button>}
+              />
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="alignment">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <CommandButton label={t('sheet.alignLeft')} pressed={activeStyle?.align === 'left'} disabled={!editable} onClick={() => applyPatch({ align: 'left' })}><AlignGlyph align="left" /></CommandButton>
+              <CommandButton label={t('sheet.alignCenter')} pressed={activeStyle?.align === 'center'} disabled={!editable} onClick={() => applyPatch({ align: 'center' })}><AlignGlyph align="center" /></CommandButton>
+              <CommandButton label={t('sheet.alignRight')} pressed={activeStyle?.align === 'right'} disabled={!editable} onClick={() => applyPatch({ align: 'right' })}><AlignGlyph align="right" /></CommandButton>
+              <CommandButton label={t('sheet.wrap')} pressed={activeStyle?.wrap === true} disabled={!editable} onClick={() => applyPatch({ wrap: activeStyle?.wrap === true ? null : true })}><WrapGlyph /></CommandButton>
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="number">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <Menu
+                open={commandMenu === 'number'}
+                onClose={() => setCommandMenu(null)}
+                items={numberEntries}
+                onSelect={(entry) => {
+                  setCommandMenu(null);
+                  if (isNumberFormat(entry)) applyPatch({ numberFormat: entry === 'general' ? null : entry });
+                }}
+                align="start"
+                portal
+                autoFocus
+                anchor={<Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-format-label" aria-label={t('sheet.numberFormat')} aria-haspopup="menu" aria-expanded={commandMenu === 'number'} disabled={!editable} onClick={() => setCommandMenu(commandMenu === 'number' ? null : 'number')}>{t(FORMAT_LABELS[activeStyle?.numberFormat ?? 'general'])}</Button>}
+              />
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="cells">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <CommandButton label={t('sheet.merge')} disabled={!canMerge} onClick={mergeSelection}><MergeGlyph reverse={false} /></CommandButton>
+              <CommandButton label={t('sheet.unmerge')} disabled={!canUnmerge} onClick={unmergeSelection}><MergeGlyph reverse /></CommandButton>
+              <Menu
+                open={commandMenu === 'insert'}
+                onClose={() => setCommandMenu(null)}
+                items={insertEntries}
+                onSelect={runInsert}
+                align="start"
+                portal
+                autoFocus
+                anchor={<Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.insertCells')} aria-haspopup="menu" aria-expanded={commandMenu === 'insert'} disabled={!editable} onClick={() => setCommandMenu(commandMenu === 'insert' ? null : 'insert')}><IconPlusOutlineRegular size={16} /></Button>}
+              />
+              <Menu
+                open={commandMenu === 'delete'}
+                onClose={() => setCommandMenu(null)}
+                items={deleteEntries}
+                onSelect={runDelete}
+                align="start"
+                portal
+                autoFocus
+                anchor={<Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.deleteCells')} aria-haspopup="menu" aria-expanded={commandMenu === 'delete'} disabled={!editable} onClick={() => setCommandMenu(commandMenu === 'delete' ? null : 'delete')}><IconTrashOutlineRegular size={16} /></Button>}
+              />
+              <CommandButton label={t('sheet.clearFormatting')} disabled={!editable} onClick={clearFormatting}><IconCloseOutlineRegular size={14} /></CommandButton>
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="data">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <Menu
+                open={commandMenu === 'data'}
+                onClose={() => setCommandMenu(null)}
+                items={dataEntries}
+                onSelect={runDataEntry}
+                align="start"
+                portal
+                autoFocus
+                anchor={<Button size="sm" variant="ghost" className="art-sheet-tool" aria-label={t('sheet.data')} aria-haspopup="menu" aria-expanded={commandMenu === 'data'} onClick={() => setCommandMenu(commandMenu === 'data' ? null : 'data')}><DataGlyph /></Button>}
+              />
+            </div>
+          </div>
+          <div className="art-sheet-cmd-block" data-cmd="find">
+            <span className="art-sheet-cmd-divider" aria-hidden="true" />
+            <div className="art-sheet-cmd-group">
+              <CommandButton label={t('sheet.find')} expanded={findOpen} disabled={workbook === null} onClick={() => (findOpen ? closeFind() : openFind(false))}><IconSearchOutlineRegular size={16} /></CommandButton>
+            </div>
+          </div>
+          <Menu
+            open={commandMenu === 'more'}
+            onClose={() => setCommandMenu(null)}
+            items={moreEntries}
+            onSelect={runMore}
             align="start"
             portal
             autoFocus
-            anchor={<Button size="sm" variant="ghost" className="art-sheet-tool art-sheet-format-label" aria-label={t('sheet.numberFormat')} aria-haspopup="menu" aria-expanded={numberMenu} disabled={!editable} onClick={() => setNumberMenu((open) => !open)}>{t(FORMAT_LABELS[activeStyle?.numberFormat ?? 'general'])}</Button>}
+            listClassName="art-sheet-cmd-more-menu"
+            anchor={<Button ref={moreButtonRef} size="sm" variant="ghost" className="art-sheet-tool art-sheet-cmd-more" aria-label={t('sheet.moreTools')} aria-haspopup="menu" aria-expanded={commandMenu === 'more'} onClick={() => setCommandMenu(commandMenu === 'more' ? null : 'more')}><IconEllipsisOutlineRegular size={16} /></Button>}
           />
-          <label className="art-sheet-color" title={t('sheet.fillColor')}>
-            <input type="color" aria-label={t('sheet.fillColor')} value={activeStyle?.background ?? '#ffffff'} disabled={!editable} onChange={(event) => applyPatch({ background: event.target.value })} />
-            <span className="art-sheet-color-swatch" style={{ background: activeStyle?.background ?? 'transparent' }} aria-hidden="true" />
-          </label>
-          <label className="art-sheet-color" title={t('sheet.textColor')}>
-            <input type="color" aria-label={t('sheet.textColor')} value={activeStyle?.color ?? '#1f2933'} disabled={!editable} onChange={(event) => applyPatch({ color: event.target.value })} />
-            <span className="art-sheet-color-swatch art-sheet-color-letter" style={{ color: activeStyle?.color, background: activeStyle?.color === undefined ? undefined : readableTextColor(activeStyle.color) }} aria-hidden="true">A</span>
-          </label>
         </div>
       </div>
       {error !== null ? (
@@ -1503,18 +2469,48 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
       <div className="art-sheet-gridwrap" ref={viewportRef}>
         <div className="art-sheet-corner" aria-hidden="true" />
         <div className="art-sheet-colheads" aria-hidden="true">
-          <div className="art-sheet-colheads-inner" style={{ width: canvasWidth, transform: 'translateX(' + String(-scroll.left) + 'px)' }}>
-            {columnHeaders}
+          {freezeColumn ? (
+            <div
+              className="art-sheet-colhead art-sheet-frozencolhead"
+              data-active={range.column1 === 0 ? 'true' : undefined}
+              style={{ left: 0, width: bodyOffset }}
+              onContextMenu={(event) => onColumnHeaderContextMenu(event, 0)}
+            >
+              <button type="button" className="art-sheet-headbutton" aria-label={t('sheet.selectColumn', { name: columnName(0) })} onClick={() => setSelection({ anchor: { row: 1, column: 0 }, focus: { row: SHEET_LIMITS.maxRows, column: 0 } })}>{columnName(0)}</button>
+              {editable ? (
+                <span
+                  className="art-sheet-resize"
+                  role="separator"
+                  aria-orientation="vertical"
+                  title={t('sheet.fitColumn')}
+                  onPointerDown={(event) => beginColumnResize(event, 0)}
+                  onDoubleClick={(event) => {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    fitColumn(0);
+                  }}
+                />
+              ) : null}
+            </div>
+          ) : null}
+          <div className="art-sheet-colheads-window" style={{ left: bodyOffset }}>
+            <div className="art-sheet-colheads-inner" style={{ width: canvasWidth, transform: 'translateX(' + String(-scroll.left) + 'px)' }}>
+              {columnHeaders}
+            </div>
           </div>
         </div>
         <div className="art-sheet-rowheads" aria-hidden="true">
           <div className="art-sheet-rowheads-inner" style={{ height: canvasHeight, transform: 'translateY(' + String(-scroll.top) + 'px)' }}>
             {rowHeaders}
           </div>
+          <div className="art-sheet-rowhead art-sheet-frozen-rowhead" data-active={range.row1 === 1 ? 'true' : undefined} style={{ top: 0, height: rowHeightAt(1) }} onContextMenu={(event) => onRowHeaderContextMenu(event, 1)}>
+            <button type="button" className="art-sheet-headbutton" aria-label={t('sheet.selectRow', { row: 1 })} onClick={() => setSelection({ anchor: { row: 1, column: 0 }, focus: { row: 1, column: SHEET_LIMITS.maxColumns - 1 } })}>1</button>
+          </div>
         </div>
         <div
           className="art-sheet-scroll"
           ref={scrollRef}
+          style={{ left: ROW_HEADER_WIDTH + bodyOffset }}
           role="grid"
           tabIndex={0}
           aria-label={options.label}
@@ -1535,46 +2531,74 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
           onPaste={onPaste}
         >
           <div className="art-sheet-canvas" style={{ width: canvasWidth, height: canvasHeight }}>
+            <div
+              className="art-sheet-frozenrow"
+              style={{ height: rowHeightAt(1), width: canvasWidth }}
+              onPointerDown={onFrozenPointerDown}
+              onDoubleClick={onFrozenDoubleClick}
+              onContextMenu={onFrozenContextMenu}
+            >
+              {frozenCells}
+              {frozenSelectedStyle === null ? null : <div className="art-sheet-selected" style={frozenSelectedStyle} aria-hidden="true" />}
+              {frozenActiveStyle === null ? null : <div className="art-sheet-active" style={frozenActiveStyle} aria-hidden="true" />}
+              {editing !== null && editing.row === 1 && editing.column >= firstBodyColumn ? editorInput(0) : null}
+            </div>
             {visibleCells}
-            <div className="art-sheet-selected" style={selectedDisplayStyle} aria-hidden="true" />
-            <div className="art-sheet-active" style={activeDisplayStyle} aria-hidden="true" />
-            {editing === null ? null : (
-              <input
-                ref={editingRef}
-                className="art-sheet-cell-input"
-                aria-label={t('sheet.editCell', { ref: formatCellRef(editing.row, editing.column) })}
+            {selectedDisplayStyle === null ? null : <div className="art-sheet-selected" style={selectedDisplayStyle} aria-hidden="true" />}
+            {activeDisplayStyle === null ? null : <div className="art-sheet-active" style={activeDisplayStyle} aria-hidden="true" />}
+            {editable && editing === null && range.column2 >= firstBodyColumn ? (
+              <div
+                className="art-sheet-fillhandle"
                 style={{
-                  left: displayWidths.starts[editing.column] ?? 0,
-                  top: rowTop(editing.row),
-                  width: displayWidths.widths[editing.column] ?? DEFAULT_COLUMN_WIDTH * zoom,
-                  height: rowHeightAt(editing.row),
-                  fontWeight: editingStyle?.bold === true ? 600 : undefined,
-                  fontStyle: editingStyle?.italic === true ? 'italic' : undefined,
-                  background: editingStyle?.background,
-                  color: panelTextColor(editingStyle),
+                  left: (displayWidths.starts[range.column2] ?? 0) - bodyOffset + (displayWidths.widths[range.column2] ?? DEFAULT_COLUMN_WIDTH * zoom) - 4,
+                  top: rowTop(range.row2 + 1) - 4,
                 }}
-                value={editing.draft}
-                spellCheck={false}
-                onChange={(event) => setEditing({ ...editing, draft: event.target.value })}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter') {
-                    event.preventDefault();
-                    commitEdit(event.shiftKey ? 'up' : 'down');
-                  } else if (event.key === 'Tab') {
-                    event.preventDefault();
-                    commitEdit(event.shiftKey ? 'left' : 'right');
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault();
-                    cancelEdit();
-                  }
-                }}
-                onBlur={() => {
-                  if (editing !== null) commitEdit(null);
-                }}
+                aria-hidden="true"
+                onPointerDown={onFillPointerDown}
               />
-            )}
+            ) : null}
+            {editing === null || editing.row === 1 || editing.column < firstBodyColumn ? null : editorInput(rowTop(editing.row))}
           </div>
         </div>
+        {freezeColumn ? (
+          <div
+            className="art-sheet-frozencol"
+            ref={frozenColumnRef}
+            style={{ width: bodyOffset }}
+            onPointerDown={onFrozenColumnPointerDown}
+            onDoubleClick={onFrozenColumnDoubleClick}
+            onContextMenu={onFrozenColumnContextMenu}
+          >
+            <div className="art-sheet-frozencol-corner" style={{ height: rowHeightAt(1) }}>
+              {cellNode(0, 0, 0, 0)}
+              {showFrozenSelection && range.row1 === 1 ? <div className="art-sheet-selected" style={{ left: 0, top: 0, width: bodyOffset, height: rowHeightAt(1) }} aria-hidden="true" /> : null}
+              {selection.focus.column === 0 && selection.focus.row === 1 ? <div className="art-sheet-active" style={{ left: 0, top: 0, width: bodyOffset, height: rowHeightAt(1) }} aria-hidden="true" /> : null}
+              {editable && editing === null && range.column2 === 0 && range.row2 === 1 ? (
+                <div className="art-sheet-fillhandle" style={{ left: bodyOffset - 7, top: rowHeightAt(1) - 7 }} aria-hidden="true" onPointerDown={onFillPointerDown} />
+              ) : null}
+              {editing !== null && editing.row === 1 && editing.column === 0 ? editorInput(0, 0) : null}
+            </div>
+            <div className="art-sheet-frozencol-inner" style={{ height: canvasHeight, transform: 'translateY(' + String(-scroll.top) + 'px)' }}>
+              {frozenColumnCells}
+              {frozenColumnSelectedStyle === null ? null : <div className="art-sheet-selected" style={frozenColumnSelectedStyle} aria-hidden="true" />}
+              {frozenColumnActiveStyle === null ? null : <div className="art-sheet-active" style={frozenColumnActiveStyle} aria-hidden="true" />}
+              {editable && editing === null && range.column2 === 0 && range.row2 >= 2 ? (
+                <div className="art-sheet-fillhandle" style={{ left: bodyOffset - 7, top: rowTop(range.row2 + 1) - 4 }} aria-hidden="true" onPointerDown={onFillPointerDown} />
+              ) : null}
+              {editing !== null && editing.column === 0 && editing.row >= 2 ? editorInput(rowTop(editing.row), 0) : null}
+            </div>
+          </div>
+        ) : null}
+        {showHScroll ? (
+          <div
+            className="art-sheet-hscroll"
+            style={{ left: ROW_HEADER_WIDTH + bodyOffset, width: bodyViewportWidth }}
+            aria-hidden="true"
+            onPointerDown={onHScrollPointerDown}
+          >
+            <div className="art-sheet-hthumb" style={{ width: hThumbWidth, transform: 'translateX(' + String(hThumbLeft) + 'px)' }} />
+          </div>
+        ) : null}
         {findOpen ? (
           <div
             className="art-sheet-find"
@@ -1698,6 +2722,12 @@ export function SheetEditor({ options, register }: { options: SheetEditorOptions
             <span className="art-sheet-status-item">{t('sheet.sum')} {formatNumberText(totals.sum)}</span>
             <span className="art-sheet-status-item">{t('sheet.average')} {formatNumberText(totals.average)}</span>
           </>
+        )}
+        {filter === null ? null : (
+          <span className="art-sheet-status-filter" title={t('sheet.filterActive', { column: columnName(filter.column), value: filter.value })}>
+            <span className="art-sheet-status-filter-text">{t('sheet.filterActive', { column: columnName(filter.column), value: filter.value })}</span>
+            <button type="button" className="art-sheet-status-clear" onClick={() => applyFilter(null)}>{t('sheet.filterClear')}</button>
+          </span>
         )}
         <span className="art-sheet-status-gap" aria-hidden="true" />
         <div className="art-sheet-zoom">

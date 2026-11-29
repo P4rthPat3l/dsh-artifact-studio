@@ -6,6 +6,7 @@ import type { ToolViewProps } from './harness.js';
 import { IconDesign, IconDoc, IconPage, IconSheet } from './icons.jsx';
 import { runtime } from './runtime.js';
 import { announceListChange, announceVersion, rememberTitle } from './store.js';
+import { openInWorkspace } from './workspace.js';
 
 /** The card payload a tool result stores in its meta. */
 export interface CardMeta {
@@ -67,6 +68,20 @@ function titleArgument(args: unknown): string | undefined {
   return typeof fields.title === 'string' && fields.title.trim() !== '' ? fields.title.trim() : undefined;
 }
 
+/** Open an automatic result beside the chat, never over it. */
+function openBesideChat(meta: CardMeta): void {
+  runtime.sidebarRight?.openResource(formatArtifactAddress(meta.address));
+}
+
+/** A click on a sheet card opens the page; every other type opens beside the chat. */
+function openFromCard(meta: CardMeta): void {
+  if (meta.type === 'sheet') {
+    openInWorkspace(meta.address);
+    return;
+  }
+  openBesideChat(meta);
+}
+
 /** Results this window already opened, so a remount never opens a second tab. */
 const opened = new Set<string>();
 
@@ -92,7 +107,7 @@ export function ArtifactCard({ t, phase, toolName, block }: ToolViewProps) {
     const key = meta.id + ':' + meta.version;
     if (!sawRunning.current || opened.has(key)) return;
     opened.add(key);
-    runtime.sidebarRight?.openResource(formatArtifactAddress(meta.address));
+    openBesideChat(meta);
   }, [meta?.id, meta?.version, meta?.title]);
 
   if (phase !== 'result') {
@@ -129,7 +144,6 @@ export function ArtifactCard({ t, phase, toolName, block }: ToolViewProps) {
       </div>
     );
   }
-  const address = formatArtifactAddress(meta.address);
   return (
     <button
       type="button"
@@ -137,7 +151,7 @@ export function ArtifactCard({ t, phase, toolName, block }: ToolViewProps) {
       data-artifact-card="ready"
       data-artifact-id={meta.id}
       aria-label={t('card.openNamed', { title: meta.title })}
-      onClick={() => runtime.sidebarRight?.openResource(address)}
+      onClick={() => openFromCard(meta)}
     >
       <span className="art-card-icon">{meta.type === 'page' ? <IconPage /> : meta.type === 'doc' ? <IconDoc /> : meta.type === 'sheet' ? <IconSheet /> : <IconDesign />}</span>
       <span className="art-card-text">

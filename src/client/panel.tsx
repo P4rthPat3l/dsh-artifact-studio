@@ -7,6 +7,7 @@ import type { GalleryProject, GalleryScope } from './gallery.jsx';
 import { useWorkspaceBinding } from './binding.js';
 import type { TabProps, Translator, WorkspacesSource } from './harness.js';
 import { runtime } from './runtime.js';
+import { consumeWorkspaceRequest, useWorkspaceRequest } from './workspace.js';
 
 /** Remembers the full page's scope: every project, one project, or the library. */
 const SCOPE_KEY = 'dsh-artifact-studio.panel.scope';
@@ -37,6 +38,14 @@ export function ArtifactsPanel({ t, workspaces }: { t: Translator; workspaces: W
     return saved === null || saved === '' ? null : saved;
   });
   const [selected, setSelected] = useState<string | null>(null);
+  const request = useWorkspaceRequest();
+
+  // A chat card or the composer asks for one artifact; the page shows it once.
+  useEffect(() => {
+    if (request === null) return;
+    setSelected(request);
+    consumeWorkspaceRequest(request);
+  }, [request]);
 
   // A scope can name a project that is no longer registered; never use it as
   // the design or creation context. The reset effect below repairs the scope

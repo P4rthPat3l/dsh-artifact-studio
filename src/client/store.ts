@@ -8,7 +8,7 @@ import { useSyncExternalStore } from 'react';
 type Listener = () => void;
 
 /** A value with subscribers. */
-function createCell<T>(initial: T) {
+export function createCell<T>(initial: T) {
   let value = initial;
   const listeners = new Set<Listener>();
   return {

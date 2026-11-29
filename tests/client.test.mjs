@@ -2747,19 +2747,21 @@ async function mountSheet(content = SHEET_CONTENT, editable = true) {
   const changes = [];
   const selections = [];
   const notices = [];
+  const asks = [];
   let saves = 0;
   const live = {
     current: {
       onChange: (json) => changes.push(json),
       onSave: () => { saves += 1; },
       onSelectionText: (text) => selections.push(text),
+      onAskAgent: (text) => asks.push(text),
       notify: (text) => notices.push(text),
       t,
     },
   };
   const handle = sheetChunk.mountSheetEditor({ element, content, editable, label: 'Budget', dark: false, live });
   await act(async () => settle(80));
-  return { element, handle, changes, selections, notices, savesRef: () => saves };
+  return { element, handle, changes, selections, notices, asks, savesRef: () => saves };
 }
 
 /** Open the sheet context menu at a grid point, or on a header element. */
@@ -2860,18 +2862,27 @@ test('SHEET-AC-104: the gallery shows a sheet cover and the sheet type filter', 
   await view.unmount();
 });
 
-test('SHEET-AC-105: a sheet card names its type and opens the tab', async () => {
+test('SHEET-AC-105: a sheet card names its type and opens the workspace page', async () => {
   const host = fakeHost();
+  const id = 'art_ws_sheetcard01';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'sheet', 'Budget', 1), content: SHEET_CONTENT });
   const { ctx, records } = stubContext(host);
   plugin.apply(ctx);
   const card = slot(records, 'tool.call.toolview', 'artifact_create');
-  const meta = { kind: 'artifact', v: 1, id: 'art_ws_sheetcard01', scope: 'workspace', type: 'sheet', title: 'Budget', version: 1, workspaceId: 'ws-a' };
+  const meta = { kind: 'artifact', v: 1, id, scope: 'workspace', type: 'sheet', title: 'Budget', version: 1, workspaceId: 'ws-a' };
   const view = await render(card.component, { t, phase: 'result', toolName: 'artifact_create', block: { isError: false, meta, content: [] } });
   assert.match(view.container.textContent, /Budget/);
   assert.match(view.container.textContent, /type.sheet/);
   await click(view.container.querySelector('button'));
-  assert.deepEqual(records.opened, ['dsh-resource://artifact/workspace/ws-a/art_ws_sheetcard01']);
+  assert.deepEqual(records.opened, [], 'a sheet card click must not open a side tab');
+  assert.deepEqual(records.panels, ['dsh-artifact-studio-panel']);
   await view.unmount();
+  const page = await galleryView(records);
+  try {
+    await act(async () => settle(300));
+    assert.ok(page.container.querySelector('.art-sheet-formula-input'), 'the page did not show the requested sheet');
+    assert.equal(page.container.querySelector('[aria-label="tab.openFullSheet"]'), null, 'the full page still offers a full-page action');
+  } finally { await page.unmount(); }
 });
 
 test('SHEET-AC-106: the artifact tab mounts the sheet editor and autosaves a cell edit', async () => {
@@ -2885,6 +2896,7 @@ test('SHEET-AC-106: the artifact tab mounts the sheet editor and autosaves a cel
   await act(async () => settle(200));
   const bar = view.container.querySelector('.art-sheet-formula-input');
   assert.ok(bar, 'sheet editor did not mount: ' + view.container.textContent.slice(0, 200));
+  assert.ok(view.container.querySelector('[aria-label="tab.openFullSheet"]'), 'the review tab has no full-page action');
   await changeValue(bar, '42');
   await act(async () => settle(60));
   await act(async () => {
@@ -2896,6 +2908,69 @@ test('SHEET-AC-106: the artifact tab mounts the sheet editor and autosaves a cel
   assert.match(host.state.artifacts.get(id).content, /"A1": 42/);
   await view.unmount();
 });
+
+test('SHEET-AC-124: a sheet review tab offers the full page only on the current version', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_sheetexpand01';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'sheet', 'Budget review', 2), content: SHEET_CONTENT });
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    await act(async () => settle(200));
+    assert.ok(view.container.querySelector('[aria-label="tab.openFullSheet"]'), 'the current version has no full-page action');
+    // The fake host returns plain text for an old version, so this checks the
+    // header rule rather than the old grid.
+    const trigger = view.container.querySelector('.art-version-button');
+    trigger.focus();
+    await click(trigger);
+    const menu = view.container.querySelector('[role="menu"]');
+    await click([...menu.querySelectorAll('button')].find(button => button.textContent.includes('tab.versionOf|version=1')));
+    await act(async () => settle(200));
+    assert.match(view.container.textContent, /tab\.viewingOld\|version=1\|current=2/);
+    assert.equal(view.container.querySelector('[aria-label="tab.openFullSheet"]'), null, 'an old version still offers the full page');
+  } finally { await view.unmount(); }
+});
+
+test('SHEET-AC-125: an automatic sheet result stays in the side tab', async () => {
+  const host = fakeHost();
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const card = slot(records, 'tool.call.toolview', 'artifact_create');
+  const meta = { kind: 'artifact', v: 1, id: 'art_ws_sheetauto01', scope: 'workspace', type: 'sheet', title: 'Budget', version: 1, workspaceId: 'ws-a' };
+  const base = { t, toolName: 'artifact_create' };
+  const live = await render(card.component, { ...base, phase: 'start', block: { args: { title: 'Budget' } } });
+  await live.rerender({ ...base, phase: 'result', block: { isError: false, meta, content: [] } });
+  assert.deepEqual(records.opened, ['dsh-resource://artifact/workspace/ws-a/art_ws_sheetauto01']);
+  assert.deepEqual(records.panels, [], 'an automatic result must not take the center view');
+  await live.unmount();
+});
+
+test('SHEET-AC-126: a shell without the layout service keeps sheet opens in the tab', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_sheetnolayout01';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'sheet', 'No page', 1), content: SHEET_CONTENT });
+  const { ctx, records } = stubContext(host);
+  ctx.get = () => undefined;
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    await act(async () => settle(200));
+    assert.ok(view.container.querySelector('.art-sheet-formula-input'), 'the sheet did not open in its tab');
+    assert.equal(view.container.querySelector('[aria-label="tab.openFullSheet"]'), null, 'a shell without a page still offers one');
+  } finally { await view.unmount(); }
+  const card = slot(records, 'tool.call.toolview', 'artifact_create');
+  const meta = { kind: 'artifact', v: 1, id, scope: 'workspace', type: 'sheet', title: 'No page', version: 1, workspaceId: 'ws-a' };
+  const cardView = await render(card.component, { t, phase: 'result', toolName: 'artifact_create', block: { isError: false, meta, content: [] } });
+  try {
+    await click(cardView.container.querySelector('button'));
+    assert.deepEqual(records.opened, ['dsh-resource://artifact/workspace/ws-a/' + id]);
+    assert.deepEqual(records.panels, [], 'a shell without a page has no panel to select');
+  } finally { await cardView.unmount(); }
+});
+
 test('SHEET-AC-107: a filled cell gets a readable default text color', async () => {
   const content = JSON.stringify({
     schemaVersion: 1,
@@ -3211,7 +3286,7 @@ test('SHEET-AC-116: ctrl+f steps through matches and escape closes the find bar'
     assert.equal(element.querySelector('.art-sheet-find'), null, 'escape did not close the find bar');
     assert.equal(document.activeElement, scroll, 'the grid did not take focus back');
 
-    const findButton = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.findAndReplace');
+    const findButton = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.find');
     await click(findButton);
     assert.ok(element.querySelector('.art-sheet-find'), 'the toolbar find button did not open the bar');
     await act(async () => {
@@ -3535,4 +3610,191 @@ test('AC-121: a move from the full-page artifact view shows the destination arti
     assert.match(section.getAttribute('data-artifact-id'), /^art_ws_moved/);
     assert.match(view.container.textContent, /Work B/);
   } finally { await view.unmount(); }
+});
+
+test('SHEET-AC-127: the formula rail asks with the range quote and never writes', async () => {
+  const { element, handle, changes, asks } = await mountSheet();
+  try {
+    await clickSheetCell(element, 1, 1);
+    const ask = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.askAgent');
+    assert.ok(ask, 'the formula rail has no ask action');
+    await click(ask);
+    const popover = element.querySelector('.art-sheet-ask-popover');
+    assert.ok(popover, 'the ask popover did not open');
+    assert.match(popover.querySelector('.art-sheet-ask-quote').textContent, /Budget!B1/);
+    assert.match(popover.querySelector('.art-sheet-ask-quote').textContent, /Cost/);
+    assert.ok(popover.contains(document.activeElement), 'focus did not move into the popover');
+    await act(async () => {
+      document.activeElement.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+      await settle(40);
+    });
+    assert.equal(element.querySelector('.art-sheet-ask-popover'), null, 'escape did not close the popover');
+    assert.equal(document.activeElement, ask, 'escape did not return focus to the trigger');
+    await click(ask);
+    const reopened = element.querySelector('.art-sheet-ask-popover');
+    assert.ok(reopened, 'the ask popover did not reopen');
+    const add = [...reopened.querySelectorAll('button')].find((button) => button.textContent === 'sheet.askAdd');
+    assert.ok(add, 'the popover has no add action');
+    await click(add);
+    assert.equal(asks.length, 1);
+    assert.match(asks[0], /Budget!B1/);
+    assert.equal(element.querySelector('.art-sheet-ask-popover'), null, 'the popover stayed open');
+    assert.equal(changes.length, 0, 'asking wrote to the workbook');
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
+});
+
+test('SHEET-AC-128: the font size control stores a size and grows the row', async () => {
+  const { element, handle, changes } = await mountSheet();
+  try {
+    await clickSheetCell(element, 0, 1);
+    const size = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.fontSize');
+    assert.ok(size, 'the command bar has no font size control');
+    await click(size);
+    const item = [...element.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === '18');
+    assert.ok(item, 'the size menu has no 18 entry');
+    await click(item);
+    const draft = JSON.parse(changes[changes.length - 1]);
+    assert.equal(draft.sheets[0].cells.A1.style.fontSize, 18);
+    const cell = element.querySelector('[data-cell="A1"]');
+    assert.equal(cell.style.fontSize, '18px');
+    assert.equal(Number.parseFloat(cell.style.height), 34, 'an 18 px row should be 34 px, got ' + cell.style.height);
+    const clear = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.clearFormatting');
+    await click(clear);
+    const cleared = JSON.parse(changes[changes.length - 1]);
+    assert.equal(cleared.sheets[0].cells.A1.style, undefined);
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
+});
+
+test('SHEET-AC-129: sort reorders the table by the active column and undo restores it', async () => {
+  const content = JSON.stringify({
+    schemaVersion: 1,
+    sheets: [{ name: 'Budget', cells: {
+      A1: 'Item', B1: 'Cost',
+      A2: 'Hosting', B2: 1200,
+      A3: 'Domain', B3: 40,
+      A4: 'Email', B4: 600,
+    } }],
+  });
+  const { element, handle, changes } = await mountSheet(content);
+  try {
+    await clickSheetCell(element, 0, 2);
+    const data = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.data');
+    assert.ok(data, 'the command bar has no data menu');
+    await click(data);
+    const item = [...element.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === 'sheet.sortAsc');
+    assert.ok(item, 'the data menu has no ascending sort');
+    await click(item);
+    const draft = JSON.parse(changes[changes.length - 1]);
+    assert.deepEqual([draft.sheets[0].cells.A2, draft.sheets[0].cells.A3, draft.sheets[0].cells.A4], ['Domain', 'Email', 'Hosting']);
+    assert.deepEqual([draft.sheets[0].cells.B2, draft.sheets[0].cells.B3, draft.sheets[0].cells.B4], [40, 600, 1200]);
+    await click([...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.undo'));
+    const undone = JSON.parse(changes[changes.length - 1]);
+    assert.equal(undone.sheets[0].cells.A2, 'Hosting');
+    assert.equal(undone.sheets[0].cells.B2, 1200);
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
+});
+
+test('SHEET-AC-130: a value filter hides other rows without writing, and clear restores them', async () => {
+  const content = JSON.stringify({
+    schemaVersion: 1,
+    sheets: [{ name: 'Budget', cells: {
+      A1: 'Item', B1: 'Cost',
+      A2: 'Hosting', B2: 1200,
+      A3: 'Domain', B3: 40,
+      A4: 'Hosting', B4: 300,
+    } }],
+  });
+  const { element, handle, changes } = await mountSheet(content);
+  try {
+    await clickSheetCell(element, 0, 2);
+    await click([...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.data'));
+    const item = [...element.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === 'Hosting');
+    assert.ok(item, 'the data menu has no value to filter');
+    await click(item);
+    assert.ok(element.querySelector('[data-cell="A2"]'), 'the matching row was hidden');
+    assert.ok(element.querySelector('[data-cell="A4"]'), 'the second matching row was hidden');
+    assert.equal(element.querySelector('[data-cell="A3"]'), null, 'a non-matching row stayed visible');
+    assert.ok(element.querySelector('.art-sheet-status-filter'), 'the status bar does not report the filter');
+    assert.equal(changes.length, 0, 'filtering wrote to the workbook');
+    await click([...element.querySelectorAll('button')].find((button) => button.textContent === 'sheet.filterClear'));
+    assert.ok(element.querySelector('[data-cell="A3"]'), 'clearing the filter did not restore the row');
+    assert.equal(element.querySelector('.art-sheet-status-filter'), null);
+    assert.equal(changes.length, 0);
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
+});
+
+test('SHEET-AC-131: freeze pins column A beside the scrolling grid', async () => {
+  const { element, handle, changes } = await mountSheet();
+  try {
+    await clickSheetCell(element, 0, 1);
+    await click([...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.data'));
+    const item = [...element.querySelectorAll('[role="menuitem"]')].find((entry) => entry.textContent === 'sheet.freezeFirstColumn');
+    assert.ok(item, 'the data menu has no freeze action');
+    await click(item);
+    const layer = element.querySelector('.art-sheet-frozencol');
+    assert.ok(layer, 'the frozen column layer did not render');
+    assert.ok(layer.querySelector('[data-cell="A1"]'), 'A1 is not in the frozen column');
+    const scroll = element.querySelector('.art-sheet-scroll');
+    assert.equal(scroll.style.left, '144px', 'the scroll pane did not start after column A');
+    assert.equal(scroll.querySelector('[data-cell="A1"]'), null, 'column A still scrolls');
+    assert.equal(element.querySelector('.art-sheet-frozencolhead').textContent, 'A');
+    assert.equal(changes.length, 0, 'freezing wrote to the workbook');
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
+});
+
+test('SHEET-AC-132: a sheet selection stays in the formula rail, not a floating bar', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_sheetrail01';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'sheet', 'Budget rail', 1), content: SHEET_CONTENT });
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    await act(async () => settle(250));
+    assert.ok(view.container.querySelector('.art-sheet-ask-button'), 'the sheet rail has no ask action');
+    assert.equal(view.container.querySelector('.art-selection-bar'), null, 'the sheet still shows the floating quote');
+  } finally {
+    await view.unmount();
+  }
+});
+
+test('SHEET-AC-133: double-clicking a column boundary fits the column', async () => {
+  const content = JSON.stringify({
+    schemaVersion: 1,
+    sheets: [{ name: 'Budget', cells: { A1: 'A very long heading that needs a wide column to fit on one line', B1: 'x' } }],
+  });
+  const { element, handle, changes } = await mountSheet(content);
+  try {
+    const resize = element.querySelector('.art-sheet-colhead .art-sheet-resize');
+    assert.ok(resize, 'the column has no resize handle');
+    assert.equal(resize.getAttribute('title'), 'sheet.fitColumn');
+    await act(async () => {
+      resize.dispatchEvent(new window.MouseEvent('dblclick', { bubbles: true, cancelable: true }));
+      await settle(60);
+    });
+    assert.equal(changes.length, 1, 'fitting should be one history step');
+    const draft = JSON.parse(changes[0]);
+    const width = draft.sheets[0].columnWidths.A;
+    assert.ok(width > 200, 'the fitted width should grow, got ' + width);
+    assert.equal(Number.parseFloat(element.querySelector('.art-sheet-colhead').style.width), width);
+  } finally {
+    handle.destroy();
+    element.remove();
+  }
 });

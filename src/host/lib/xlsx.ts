@@ -48,6 +48,8 @@ interface FontSpec {
   underline: boolean;
   strike: boolean;
   color: string | null;
+  /** The text size in points; null keeps the workbook default of 11. */
+  size: number | null;
 }
 
 interface StyleSpec {
@@ -73,6 +75,7 @@ function normaliseStyle(style: SheetStyle | undefined): StyleSpec | undefined {
     underline: style.underline === true,
     strike: style.strike === true,
     color: effectiveTextColor(style) ?? null,
+    size: style.fontSize === undefined ? null : Math.round(style.fontSize * 0.75 * 100) / 100,
   };
   const spec: StyleSpec = {
     font,
@@ -81,13 +84,14 @@ function normaliseStyle(style: SheetStyle | undefined): StyleSpec | undefined {
     numberFormat: style.numberFormat === undefined || style.numberFormat === 'general' ? null : style.numberFormat,
     wrap: style.wrap === true,
   };
-  const plain = !font.bold && !font.italic && !font.underline && !font.strike && font.color === null
+  const plain = !font.bold && !font.italic && !font.underline && !font.strike && font.color === null && font.size === null
     && spec.fill === null && spec.align === null && spec.numberFormat === null && !spec.wrap;
   return plain ? undefined : spec;
 }
 
 function fontKey(font: FontSpec): string {
-  return (font.bold ? 'b' : '') + (font.italic ? 'i' : '') + (font.underline ? 'u' : '') + (font.strike ? 's' : '') + (font.color === null ? '' : font.color);
+  return (font.bold ? 'b' : '') + (font.italic ? 'i' : '') + (font.underline ? 'u' : '') + (font.strike ? 's' : '')
+    + (font.color === null ? '' : font.color) + (font.size === null ? '' : '@' + String(font.size));
 }
 
 function styleKey(style: StyleSpec): string {
@@ -100,7 +104,7 @@ function styleKey(style: StyleSpec): string {
  * @returns the tables.
  */
 function styleTables(workbook: SheetWorkbook): StyleTables {
-  const fonts: FontSpec[] = [{ bold: false, italic: false, underline: false, strike: false, color: null }];
+  const fonts: FontSpec[] = [{ bold: false, italic: false, underline: false, strike: false, color: null, size: null }];
   const fills: string[] = [];
   const styles: StyleSpec[] = [];
   const fontSeen = new Set<string>(['']);
@@ -150,7 +154,7 @@ function fontXml(font: FontSpec): string {
   if (font.italic) parts.push('<i/>');
   if (font.strike) parts.push('<strike/>');
   if (font.underline) parts.push('<u/>');
-  parts.push('<sz val="11"/>');
+  parts.push('<sz val="' + (font.size === null ? '11' : String(font.size)) + '"/>');
   if (font.color !== null) parts.push('<color rgb="' + colorHex(font.color) + '"/>');
   parts.push('<name val="Calibri"/><family val="2"/>');
   parts.push('</font>');

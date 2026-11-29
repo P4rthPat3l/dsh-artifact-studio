@@ -379,6 +379,7 @@ function printCellStyle(cell: SheetTable['cells'][number]): string {
   if (style !== undefined) {
     if (style.bold === true) rules.push('font-weight:600');
     if (style.italic === true) rules.push('font-style:italic');
+    if (style.fontSize !== undefined) rules.push('font-size:' + String(style.fontSize) + 'px');
     const decoration = [style.underline === true ? 'underline' : '', style.strike === true ? 'line-through' : ''].filter((part) => part !== '').join(' ');
     if (decoration !== '') rules.push('text-decoration:' + decoration);
     if (style.align !== undefined) rules.push('text-align:' + style.align);

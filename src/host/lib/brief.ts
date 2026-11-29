@@ -389,7 +389,7 @@ export function composeSheetBrief(layers: GuideLayers): string {
     '- A cell key is an A1 reference such as B4. A plain JSON string, number, or boolean is that value.',
     '- A string that starts with "=" is a formula. Use { "value": "=literal" } for text that starts with "=".',
     '- A styled cell is an object: { "value": 1200, "style": { "bold": true, "align": "right", "background": "#fff2cc", "color": "#1f2933", "numberFormat": "currency", "wrap": true } }. When you set background, set color too: #1f2933 for light fills and #ffffff for dark fills. The panel and exports choose a readable default if color is omitted, and a low-contrast pair returns a warning.',
-    '- Cell style accepts bold, italic, underline, strike, and wrap booleans; align is left, center, or right; color and background are hex text and fill colors. numberFormat is general, number, integer, currency, percent, or date. Dates are Excel serial day numbers, which TODAY() returns.',
+    '- Cell style accepts bold, italic, underline, strike, and wrap booleans; align is left, center, or right; color and background are hex text and fill colors. fontSize is a whole number from 8 to 72 in pixels at 100% zoom. numberFormat is general, number, integer, currency, percent, or date. Dates are Excel serial day numbers, which TODAY() returns.',
     '- wrap: true breaks a long value at the cell width and grows its row, in the panel and in XLSX. Use it for notes and labels in a narrow column; a cell without it clips its overflow.',
     '- columnWidths maps a column letter to a width from 24 to 800 pixels.',
     '- merges lists non-overlapping range text such as "A1:C1". Only the top-left cell of a merged range shows a value; every other cell in it stays stored but covered.',

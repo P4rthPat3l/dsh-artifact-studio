@@ -643,7 +643,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         baseVersion: { type: 'integer', description: 'The version you read; a stale value is refused.' },
         operations: {
           type: 'array',
-          description: 'Ordered edits. set {op,sheet?,ref,value?|formula?,style?}; write {op,sheet?,ref,values}; clear {op,sheet?,range}; format {op,sheet?,range,style} where style accepts bold, italic, underline, strike, wrap, align, color, background, and numberFormat; merge {op,sheet?,range}; unmerge {op,sheet?,range}; add-sheet {op,name}; rename-sheet {op,from,to}; delete-sheet {op,name}; set-column-width {op,sheet?,column,width}; insert-rows, delete-rows, and move-rows {op,sheet?,at,count?,to?}; insert-columns, delete-columns, and move-columns {op,sheet?,at,count?,to?} where at and to are column letters.',
+          description: 'Ordered edits. set {op,sheet?,ref,value?|formula?,style?}; write {op,sheet?,ref,values}; clear {op,sheet?,range}; format {op,sheet?,range,style} where style accepts bold, italic, underline, strike, wrap, fontSize, align, color, background, and numberFormat; merge {op,sheet?,range}; unmerge {op,sheet?,range}; add-sheet {op,name}; rename-sheet {op,from,to}; delete-sheet {op,name}; set-column-width {op,sheet?,column,width}; insert-rows, delete-rows, and move-rows {op,sheet?,at,count?,to?}; insert-columns, delete-columns, and move-columns {op,sheet?,at,count?,to?} where at and to are column letters.',
           items: { type: 'object' },
         },
         workspaceId: WORKSPACE_PARAM,
