@@ -295,6 +295,18 @@ test('FEAT-007 AC-009: every export format writes a real file', async () => {
   for (const file of [png, svg, fig]) assert.ok((await fs.stat(file.path)).size > 0);
 });
 
+test('FEAT-007 AC-088: a translucent paint keeps the alpha the canvas paints', async () => {
+  const source = '<Frame name="Stage" w={240} h={96} p={20} bg="#161617" flex="row" items="center" gap={8}><Frame name="Pill" px={10} h={24} rounded={12} bg="#ffffff1f" flex="row" items="center"><Text size={12} color="#ffffffcc">In Process</Text></Frame></Frame>';
+  const { service, target } = await fixture();
+  const created = await service.create(target, { type: 'design', title: 'Status', content: source, source: agent });
+  const svg = Buffer.from((await service.export(target, created.id, 'svg')).data, 'base64').toString('utf8');
+  assert.match(svg, /stop-opacity="0.12"/, 'the pill keeps its 12% fill');
+  assert.match(svg, /stop-opacity="0.8"/, 'the label keeps its 80% colour');
+  const html = Buffer.from((await service.export(target, created.id, 'html-svg')).data, 'base64').toString('utf8');
+  assert.match(html, /stop-opacity="0.12"/);
+  assert.match(html, /rgba\(255,255,255,0\.800\)/, 'the HTML text keeps its painted alpha');
+});
+
 test('FEAT-007 AC-010: unsupported formats are refused', async () => {
   const { service, target } = await fixture();
   const created = await service.create(target, { type: 'design', title: 'Card', content: DESIGN, source: agent });

@@ -3,6 +3,7 @@ import { SkiaRenderer } from '@open-pencil/core/canvas';
 import { renderNodesToImage } from '@open-pencil/core/io/formats/raster';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
 import type { SceneGraph } from '@open-pencil/scene-graph';
+import { withFillAlpha } from '../../svg-fills.ts';
 
 /** One layer rendered on its own. */
 interface RenderedLayer {
@@ -31,7 +32,9 @@ export async function renderLayer(
   format: 'png' | 'svg',
 ): Promise<RenderedLayer> {
   if (format === 'svg') {
-    const svg = renderNodesToSVG(graph, pageId, [nodeId], { xmlDeclaration: true });
+    const svg = withFillAlpha(graph, [nodeId], () =>
+      renderNodesToSVG(graph, pageId, [nodeId], { xmlDeclaration: true }),
+    );
     if (svg === null) throw new Error('The layer produced no SVG.');
     return { data: new TextEncoder().encode(svg), mediaType: 'image/svg+xml' };
   }

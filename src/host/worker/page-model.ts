@@ -3,6 +3,7 @@ import { SceneGraph } from '@open-pencil/scene-graph';
 import type { SceneNode } from '@open-pencil/scene-graph';
 import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
+import { withFillAlpha } from '../../svg-fills.js';
 import type { SvgClip, SvgMatrix, SvgPageModel, SvgTextBox, SvgTextRun } from '../lib/svg-model.js';
 
 /** The default family a text node takes when the design names none. */
@@ -18,6 +19,8 @@ interface Paint {
 
 /**
  * Read the first visible solid fill of a node or a run style.
+ * The canvas paints `opacity` and replaces the colour's own alpha, so that field is the painted
+ * alpha, as in `withFillAlpha`.
  * @param fills the fills.
  * @returns the colour and its alpha.
  */
@@ -25,7 +28,7 @@ function paintOf(fills: readonly { visible?: boolean; type: string; color: { r: 
   const fill = fills?.find((entry) => entry.visible !== false && entry.type === 'SOLID');
   if (fill === undefined) return { color: '#000000', alpha: 1 };
   const channel = (value: number): string => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, '0');
-  const alpha = (fill.opacity ?? 1) * (fill.color.a ?? 1);
+  const alpha = fill.opacity ?? 1;
   return { color: '#' + channel(fill.color.r) + channel(fill.color.g) + channel(fill.color.b), alpha };
 }
 
@@ -122,7 +125,9 @@ function sizeOfSvg(svg: string): { width: number; height: number } {
  */
 export async function buildPageModel(graph: SceneGraph, page: SceneNode): Promise<SvgPageModel> {
   await headlessRenderNodes(graph, page.id, page.childIds, { scale: LAYOUT_SCALE, format: 'PNG', trimTransparent: true });
-  const svg = renderNodesToSVG(graph, page.id, page.childIds, { xmlDeclaration: false });
+  const svg = withFillAlpha(graph, page.childIds, () =>
+    renderNodesToSVG(graph, page.id, page.childIds, { xmlDeclaration: false }),
+  );
   if (svg === null) throw new Error('The design produced no SVG.');
   const shapes = svg.replace(/<text[^>]*>[\s\S]*?<\/text>/g, '');
   const size = sizeOfSvg(svg);

@@ -13,6 +13,7 @@ import { selectionToJSX } from '@open-pencil/design-jsx';
 import { installTextMeasurer, layoutAuthoredNodes } from '@open-pencil/core/layout';
 import type { DesignInfo, DesignOutlineRow } from '../../contract.js';
 import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
+import { withFillAlpha } from '../../svg-fills.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { buildPageModel } from './page-model.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
@@ -602,7 +603,9 @@ async function handle(source: string, request: WorkerRequest): Promise<WorkerRes
     }
     if (request.format === 'svg') {
       await aliasUnbundledFamilies(compiled.graph, compiled.page, readBundledFace);
-      const svg = renderNodesToSVG(compiled.graph, compiled.page.id, nodeIds, { xmlDeclaration: true });
+      const svg = withFillAlpha(compiled.graph, nodeIds, () =>
+        renderNodesToSVG(compiled.graph, compiled.page.id, nodeIds, { xmlDeclaration: true }),
+      );
       if (svg === null) return { ok: false, code: 'artifact/design-render-failed', message: 'The design produced no SVG.' };
       return { ok: true, info, ...named, mediaType: 'image/svg+xml', data: Buffer.from(svg, 'utf8').toString('base64') };
     }

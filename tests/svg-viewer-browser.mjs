@@ -18,6 +18,8 @@ const SOURCE =
   '<Text size={20} weight={700} color="#111111">Tolerance check</Text>' +
   '<Text size={13} color="#444444">A paragraph long enough to wrap into several lines inside this card so the browser and the engine have to break it the same way.</Text>' +
   '<Frame w={200} h={30} bg="#eef2ff" flex="row" items="center" justify="center"><Text size={12} weight={600} color="#223344" textAlign="center" w={200}>Centered badge</Text></Frame>' +
+  '<Frame w={312} h={26} bg="#050505" flex="row" items="center" gap={8}><Frame name="Pill" px={10} h={24} rounded={12} bg="#ffffff1f" flex="row" items="center"><Text size={12} color="#ffffffcc">In Process</Text></Frame><Ellipse w={8} h={8} bg="#fbc73c" /></Frame>' +
+  '<Text size={13} color="#161617b3">Faded label</Text>' +
   '<Text size={14} color="#222222" rotation={30}>Rotated label</Text>' +
   '</Frame>';
 

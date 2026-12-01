@@ -219,6 +219,16 @@ test('FEAT-007 AC-069: one layer renders on its own from the live graph', async 
   assert.match(new TextDecoder().decode(tall.data), /<svg[^>]*width="180"/);
 });
 
+test('FEAT-007 AC-088: a layer export gives the live graph its paints back', async () => {
+  const compiled = await compile('<Frame name="Pill" w={120} h={40} bg="#ffffff1f" />');
+  const node = compiled.graph.getNode(compiled.page.childIds[0]);
+  const paints = node.fills;
+  const ck = await initCanvasKit();
+  const rendered = await renderLayer(ck, compiled.graph, compiled.page.id, node.id, 'svg');
+  assert.match(new TextDecoder().decode(rendered.data), /stop-opacity="0\.12"/);
+  assert.equal(node.fills, paints, 'the export must put the live paints back');
+});
+
 test('FEAT-007 AC-026: the build emits a loader chunk and ships the engine assets', async () => {
   const loader = await fs.readFile(path.join(root, 'client.canvas.js'), 'utf8');
   assert.match(loader, /chunk: "client.canvas.js"/);
