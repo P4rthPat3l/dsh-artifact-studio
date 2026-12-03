@@ -2156,7 +2156,7 @@ test('FEAT-007 AC-021: closing the tab destroys the canvas', async () => {
   assert.equal(handle.destroyed, true);
 });
 
-test('FEAT-007 AC-022: an old design version shows the PNG and mounts no canvas', async () => {
+test('FEAT-007 AC-022: an old design version opens in the canvas in View', async () => {
   const host = fakeHost();
   const id = 'art_ws_canvas02201';
   host.state.artifacts.set(id, { manifest: host.manifest(id, 'design', 'Card', 2), content: DESIGN_SOURCE, designInfo: DESIGN_INFO });
@@ -2165,15 +2165,41 @@ test('FEAT-007 AC-022: an old design version shows the PNG and mounts no canvas'
   plugin.apply(ctx);
   const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
   const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
-  const first = canvasDispatch.mounts[0];
+  const canvas = canvasDispatch.mounts[0];
   try {
-    await click(view.container.querySelector('[aria-label="tab.history"]'));
+    await openEdit(view);
+    await click(byLabel(view, 'tab.history'));
     await click([...view.container.querySelectorAll('.art-version')].find(button => button.textContent.includes('tab.versionOf|version=1')));
     await flushCanvas();
-    assert.equal(first.destroyed, true);
-    assert.equal(canvasDispatch.mounts.length, 1);
-    assert.ok(view.container.querySelector('img.art-design-image'));
+    assert.equal(canvas.destroyed, false, 'the canvas was torn down for an old version');
+    assert.equal(canvasDispatch.mounts.length, 1, 'the old version remounted the canvas');
+    assert.deepEqual(canvas.sources, ['version 1'], 'the canvas kept the current source');
+    assert.equal(canvas.mode, 'view', 'the old version stayed in Edit');
+    assert.equal(view.container.querySelector('img.art-design-image'), null, 'the PNG covers the old version');
+    assert.equal(view.container.querySelector('.art-canvas-mount').getAttribute('data-ready'), '1');
   } finally { await view.unmount(); }
+});
+
+test('FEAT-007 AC-022: a version picked while the canvas loads replaces its source', async () => {
+  const gate = deferred();
+  canvasDispatch.gate = gate;
+  const host = fakeHost();
+  const id = 'art_ws_canvas02202';
+  host.state.artifacts.set(id, { manifest: host.manifest(id, 'design', 'Card', 2), content: DESIGN_SOURCE, designInfo: DESIGN_INFO });
+  canvasDispatch.enabled = true;
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    assert.equal(canvasDispatch.mounts.length, 0, 'the gated canvas already mounted');
+    await click(byLabel(view, 'tab.history'));
+    await click([...view.container.querySelectorAll('.art-version')].find(button => button.textContent.includes('tab.versionOf|version=1')));
+    await act(async () => { gate.resolve(); await settle(40); });
+    const canvas = canvasDispatch.mounts[0];
+    assert.equal(canvas.options.source, DESIGN_SOURCE, 'the mount did not start from the saved source');
+    assert.deepEqual(canvas.sources, ['version 1'], 'the version picked during the load was not applied');
+  } finally { gate.resolve(); await view.unmount(); }
 });
 
 

@@ -87,6 +87,10 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
   const mountRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<DesignCanvasHandle | null>(null);
   const lastEmitted = useRef(source);
+  // The latest render's source. Another version can be picked while the engine
+  // is still loading, so the mount reads this rather than a captured prop.
+  const latestSource = useRef(source);
+  latestSource.current = source;
   const callbacks = useRef({ onChange, onSave, onFailure, onHandle, onSelection });
   callbacks.current = { onChange, onSave, onFailure, onHandle, onSelection };
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -103,9 +107,10 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
       try {
         const module = await loadEngine();
         if (cancelled) return;
+        const mountSource = latestSource.current;
         const handle = await module.mountDesignCanvas({
           element,
-          source: lastEmitted.current,
+          source: mountSource,
           mode,
           onChange: (text) => {
             lastEmitted.current = text;
@@ -123,6 +128,7 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
           return;
         }
         handleRef.current = handle;
+        lastEmitted.current = mountSource;
         callbacks.current.onFailure(null);
         callbacks.current.onHandle(handle);
         setState({ status: 'ready' });
@@ -133,6 +139,10 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
           setSnapshot(next);
           callbacks.current.onSelection(next.selection);
         });
+        if (latestSource.current !== mountSource) {
+          lastEmitted.current = latestSource.current;
+          handle.setSource(latestSource.current);
+        }
       } catch (error) {
         if (!cancelled) {
           setState({ status: 'failed' });

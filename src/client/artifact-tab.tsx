@@ -876,22 +876,20 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
             <DocView markdown={text} revision={(viewing?.version ?? 0) + ':' + state.revision} editable={!readOnly && !conflict} label={payload.manifest.title} loadingLabel={t('empty.loading')} failedLabel={t('error.generic')} design={DEFAULT_TOKENS} dark={dark} t={t} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} selectionAction={selection === null ? null : <Button size="sm" variant="primary" icon={<IconSparkleRegular size={14} />} onMouseDown={event => event.preventDefault()} onClick={() => void askAgent(selection)}>{t('agent.ask')}</Button>} />
           ) : mode !== 'source' ? (
             type === 'design'
-              ? readOnly
-                ? <DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />
-                : <DesignCanvasView
-                    t={t}
-                    source={text}
-                    revision={'0:' + state.revision}
-                    title={payload.manifest.title}
-                    mode={mode === 'edit' ? 'edit' : 'view'}
-                    onChange={value => model.edit(value)}
-                    onSave={() => void model.save()}
-                    onFailure={onCanvasFailure}
-                    onHandle={onCanvasHandle}
-                    onSelection={onCanvasSelection}
-                    attempt={canvasAttempt}
-                    fallback={<DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />}
-                  />
+              ? <DesignCanvasView
+                  t={t}
+                  source={text}
+                  revision={'0:' + state.revision}
+                  title={payload.manifest.title}
+                  mode={mode === 'edit' && !readOnly ? 'edit' : 'view'}
+                  onChange={value => model.edit(value)}
+                  onSave={() => void model.save()}
+                  onFailure={onCanvasFailure}
+                  onHandle={onCanvasHandle}
+                  onSelection={onCanvasSelection}
+                  attempt={canvasAttempt}
+                  fallback={<DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />}
+                />
               : <PageFrame content={text} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} zoom={pageZoom} onZoom={setPageZoom} onSelectionText={reportSelection} />
           ) : showEditor ? (
             <SourceEditor value={text} readOnly={false} label={t('tab.source')} hint={type === 'design' ? t('tab.manualSaveDesign') : t('tab.manualSave')} onChange={value => model.edit(value)} onSave={() => void model.save()} onSelectionText={reportSelection} />

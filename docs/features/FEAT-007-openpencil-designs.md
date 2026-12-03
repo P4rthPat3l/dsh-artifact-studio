@@ -110,7 +110,7 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 - Fills, strokes, effects, component authoring, variables, and page navigation in the properties panel. The panel covers geometry, appearance, and basic text properties.
 - Icon sets other than Material Design Icons, and network icon search. The picker is not in the canvas; the agent authors `mdi:` names.
 - Font families other than Inter, Noto Naskh Arabic, and Roboto. Families outside that set still warn and substitute.
-- Editing a saved version in place. Viewing an old version keeps the read-only PNG preview.
+- Editing a saved version in place. An old version opens in the canvas in View, with no Edit, inspector, or Save.
 - Round-tripping a design edited in the OpenPencil desktop app. The app writes `.fig`, and no upload path exists in this phase.
 - Autosave from the canvas. Save stays explicit, as it is for the source editor.
 - Figma `.fig` import. The engine supports it; this feature does not expose it. See Phase 6.
@@ -172,7 +172,7 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 | Canvas unavailable | The chunk, CanvasKit, or WebGL fails | The PNG preview stays visible with an error bar and Retry; the source editor still works |
 | Select and ask | The user clicks a layer and presses Edit with agent | The tab saves first; the composer receives the layer name, path, and JSX, shortened at 4,000 characters |
 | Inspect and edit a layer | The user opens Edit and uses the inspector | Layers select, expand, hide, lock, and rename; Properties previews a number and commits once; Save stays explicit |
-| View an old version | The user opens version 1 of 3 | The PNG for that version is shown read-only; no canvas mounts |
+| View an old version | The user opens version 1 of 3 | The mounted canvas replaces its graph with that version and stays in View; Edit, the inspector, and Save stay unavailable |
 | Delete | The user deletes the artifact | It moves to trash with the rest of its directory |
 
 ## 7. System Context
@@ -692,7 +692,7 @@ A preview is keyed by the sha256 of the source. The current version's cache is r
 | BR-012 | Inferred | Canvas edits are a draft until Save. No interaction writes to disk | `DesignCanvasView` and the editor model | AC-018 |
 | BR-013 | Inferred | The asset route serves only names from a fixed list. No request path reaches the filesystem | `src/host/lib/assets.ts` | AC-025 |
 | BR-014 | Inferred | Runtime dependencies stay MIT. A bundled build dependency may be BSD-3-Clause only with a notice in `THIRD_PARTY_NOTICES.md` | `tests/package.test.mjs` | AC-027 |
-| BR-015 | Inferred | Only the current version is editable. Viewing an old version is read-only and shows the PNG | `ArtifactTab` | AC-022, AC-057 |
+| BR-015 | Inferred | Only the current version is editable. An old version opens in the same canvas in View, and Edit, the inspector, and Save stay unavailable | `ArtifactTab` and `DesignCanvasView` | AC-022, AC-057 |
 | BR-016 | Inferred | The inspector is presentation over the same editor. Closing it changes neither the document nor the draft | Canvas handle and inspector | AC-063 |
 | BR-017 | Inferred | A property edit commits as one undo entry per control edit. Typing previews without writing history | Inspector and canvas handle | AC-053 |
 | BR-018 | Inferred | Icons resolve only from the bundled `mdi` set. An unknown set or name refuses the write and never falls back to the network | Worker and canvas chunk | AC-037, AC-039 |
@@ -886,13 +886,14 @@ Status: AC-001 to AC-042 are implemented and covered by host, engine, route, and
 **And** the engine's listeners and editor are disposed
 **And** a second mount starts a fresh graph
 
-### AC-022: An old version is read-only
+### AC-022: An old version opens in the canvas read-only
 
 **Given** a design at version 3
 **When** the user opens version 1
-**Then** the PNG for version 1 is shown
-**And** no canvas chunk is loaded
-**And** no edit control is enabled
+**Then** the mounted canvas replaces its graph with version 1's source and stays in View
+**And** the PNG is not shown over it
+**And** Edit is disabled and the inspector toggle and Save stay absent
+**And** a version picked while the canvas is still loading replaces the source when the canvas mounts
 
 ### AC-023: Toolbar and keyboard actions drive the canvas
 
@@ -1522,6 +1523,7 @@ Notes: Design JSX is compiled and evaluated by sucrase inside the child, so it i
 - After Phase 7 on 2026-11-14: typecheck clean; 159 tests pass, including 22 new client tests for AC-043 to AC-065. The client tests use the fake canvas handle for modes, dock, layer bar, quote, drawer sharing, Layers and Properties, old versions, failure retry, mockup naming, and gallery covers.
 - A headless Chrome run of the built `assets/canvas.engine.js` exercised the real bridge (not the fake): it mounted in View, listed and expanded rows, selected a text layer, read its quote with path and JSX, previewed and committed a width with one undo entry, undid it, switched tool and mode, fitted, set zoom, and destroyed the mount. The React chrome itself was checked by client tests only; no desktop GUI pass was run for Phase 7.
 - Commands after each phase: `npm run typecheck`, `npm test`, `npm pack --dry-run`, then the packaged install check in §25.
+- On 2026-12-03, the built client was checked in the running Web GUI through `scripts/dsh-web-check.mjs`: a two-version mockup opened, the current version drew in the canvas, then version 1 from History kept the same canvas with `data-ready=1`, no `img.art-design-image`, Edit disabled, and the zoom dock at 14%. Three Zoom in clicks read 25% and the version bar stayed on version 1, with no console or page errors. The client suite (`tests/client.test.mjs`, including the rewritten AC-022 tests) has not been run on this machine.
 
 ## 21. Performance and Reliability
 
@@ -1826,6 +1828,14 @@ The View surface selected a hit layer on mousedown, so a left drag that started 
 
 Cost: a click in View selects on release rather than on press, a few pixels later. The canvas shows a grab cursor in View to make the gesture discoverable, and a middle-button drag still pans.
 
+### DEC-019: Open an old version in the canvas, not as its PNG
+
+**Status:** Approved on 2026-12-03
+
+An old version opened as a fit-to-width PNG with no zoom, so a large board could not be read or inspected, and picking a version threw away the canvas that was already mounted. The tab now keeps the same canvas and replaces its graph with the old version's source, in View. Edit, the inspector, and Save stay unavailable, so the version cannot change. The PNG remains only as the loading and failure fallback and in gallery covers.
+
+Cost: switching versions recompiles in the browser instead of fetching a cached PNG, and a version picked while the canvas is still loading takes one extra `setSource` once the handle exists.
+
 ## 28. Open Questions
 
 | ID | Question | Owner | Needed by |
@@ -1836,7 +1846,7 @@ Cost: a click in View selects on release rather than on press, a few pixels late
 | Q-007 | Should the properties panel gain fills, strokes, and effects next, or should an icon picker come first? | Parth | Phase 6 |
 | Q-008 | Should the canvas offer icon search and placement, or stay agent-authored? | Parth | Phase 6 |
 
-Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for it next), Q-004 (save is explicit; autosave can follow), Q-005 (the canvas replaces the PNG for the current version, and history and the fallback stay PNG), Q-006 (select, hand, frame, and text).
+Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for it next), Q-004 (save is explicit; autosave can follow), Q-005 (the canvas replaces the PNG for the current version and for an old version opened from history; the PNG stays only as the loading and failure fallback), Q-006 (select, hand, frame, and text).
 
 ## 29. AI Agent Instructions
 
@@ -1865,6 +1875,7 @@ Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for 
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.18.2 | 2026-12-03 | An old mockup version opened as a fit-to-width PNG with no zoom, so a large board could not be read or inspected, and picking a version threw away the canvas that was already open. The tab now keeps one canvas and replaces its source with the old version, in View, with Edit, the inspector, and Save unavailable; a version picked while the canvas is still loading is applied when it mounts. Rewrote AC-022, updated BR-015, the alternate journey, and the Q-005 answer, and added DEC-019. Typecheck, lint, and build pass. A live pass in the running GUI opened version 1 of a two-version mockup: the canvas was ready with no PNG over it, Edit was disabled, the version bar read `Viewing version 1. The current version is 2.`, and three Zoom in clicks moved the scale from 14% to 25% with no page errors. The client suite is pending on Parth's machine. |
 | 0.18.1 | 2026-12-01 | A mockup's SVG exports kept translucent fills opaque: the engine's SVG writer (0.16.0) turns a solid fill into hex, which has no alpha, so a `#ffffff1f` status pill exported solid white while the panel drew it at 12%, and an `#161617b3` label exported at 49% instead of 70% because the HTML text layer multiplied `opacity` by the colour's own alpha. Both exports now emit a two-stop gradient whose stops carry `stop-opacity`, the live graph is restored after the draw, and the text layer uses the paint's `opacity`. Added AC-088 and BR-039. The exported pill renders `(50,50,51)` over `#161617` in Chrome, matching the panel preview, and the viewer browser check matches the engine raster at mean 1.46 (5.29 with the swap disabled). Typecheck and lint pass; the design (48), canvas (9), SVG viewer (5), host and package (57), and sheet (20) suites pass. The real saved artifact exported through `ArtifactService.export`, the export route, and the GUI's Export item produces one file with the same hash, the canvas loads `canvas.engine.js?v=0.18.1` in the restarted app, and both `html-svg` and `svg` render the pill at `(50,50,51)`. The package version moves to 0.18.1 so the immutable-cached canvas engine asset is refetched. |
 | 0.17.2 | 2026-11-28 | A View drag now pans from anywhere, including from a frame. The surface used to select the layer under the press, so only a drag from the empty background or the middle button moved the view, and View has no Hand tool. A left press now starts a pan and click selection is applied on release within 3 pixels; the canvas shows a grab cursor in View. Plain wheel panning stays with the engine and is unchanged. Added AC-086, CASE-022, DEC-018, and the new clause in BR-020. Typecheck and lint pass, the exported viewer's real-browser check passes, and a live GUI pass panned from a frame, kept the layer bar hidden, restored the exact first frame on a reverse drag, selected on a 1-pixel click, and left the scale at 80% on a plain wheel. The package version moves to 0.17.2 so the immutable-cached canvas engine asset is refetched. |
 | 0.17.0 | 2026-11-28 | Agents can inspect one mockup frame or component instead of the whole canvas: `artifact_preview` and `artifact_export` accept a dotted `path` from the `artifact_read` outline, the worker resolves it with the same reader as `artifact_patch` and renders that node at its own box, and a layer export file name carries the layer name and path so two exports in one second do not collide. A layer preview bypasses the whole-design preview cache. The mockup brief and the feature-flow skill now send the model to per-screen paths instead of cropping one exported PNG. Added AC-082 and BR-038. Typecheck, lint, the 43-test design suite, and the 58-test host suite pass. The package version moves to 0.17.0. |
