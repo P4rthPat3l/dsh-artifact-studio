@@ -15,6 +15,7 @@ import type { DesignInfo, DesignOutlineRow } from '../../contract.js';
 import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
 import { withFillAlpha } from '../../svg-fills.js';
 import { bundledIconProvider } from '../../icon-set.js';
+import { descendants, isNodeVisible } from '../../scene-walk.js';
 import { buildPageModel } from './page-model.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
@@ -195,18 +196,6 @@ function compileFailure(error: unknown): WorkerResponse {
   return { ok: false, code: 'artifact/design-invalid', message };
 }
 
-function descendants(graph: SceneGraph, page: SceneNode): SceneNode[] {
-  const out: SceneNode[] = [];
-  const visit = (id: string): void => {
-    const node = graph.getNode(id);
-    if (node === undefined) return;
-    out.push(node);
-    for (const child of node.childIds) visit(child);
-  };
-  for (const id of page.childIds) visit(id);
-  return out;
-}
-
 /**
  * The highest design-lint severities, as the summary's warnings.
  * Info rules stay out: token adoption and structure hygiene are suggestions.
@@ -218,7 +207,12 @@ function descendants(graph: SceneGraph, page: SceneNode): SceneNode[] {
 function lintWarnings(graph: SceneGraph): string[] {
   try {
     const result = createLinter({ preset: 'recommended' }).lintGraph(graph);
-    const relevant = result.messages.filter((message) => (message.severity === 'error' || message.severity === 'warning') && message.ruleId !== 'min-text-size');
+    const relevant = result.messages.filter((message) => {
+      if (message.severity !== 'error' && message.severity !== 'warning') return false;
+      if (message.ruleId === 'min-text-size') return false;
+      const node = graph.getNode(message.nodeId);
+      return node !== undefined && isNodeVisible(graph, node);
+    });
     return capWarnings(relevant.map((message) => `Design issue, ${message.nodePath.join(' / ')}: ${message.message}`), 'design issues');
   } catch {
     return [];
@@ -241,7 +235,7 @@ function summarize(graph: SceneGraph, page: SceneNode, renderWarnings: readonly 
   for (const node of nodes) {
     const type = String(node.type);
     types[type] = (types[type] ?? 0) + 1;
-    if (typeof node.fontFamily === 'string' && node.fontFamily.trim() !== '') fonts.add(node.fontFamily.trim());
+    if (isNodeVisible(graph, node) && typeof node.fontFamily === 'string' && node.fontFamily.trim() !== '') fonts.add(node.fontFamily.trim());
   }
   const sorted = [...fonts].sort();
   const warnings = sorted

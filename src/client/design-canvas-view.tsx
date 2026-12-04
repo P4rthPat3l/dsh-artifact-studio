@@ -7,6 +7,7 @@ import {
   ZoomControls,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { CanvasMode, CanvasSnapshot, CanvasTool, DesignCanvasHandle, DesignCanvasModule, SelectedLayer } from './canvas/entry.js';
+import { DesignNoteLayer } from './design-note-layer.js';
 import type { Translator } from './harness.js';
 import { IconCursor, IconEllipse, IconFrame, IconHand, IconLine, IconPen, IconPencil, IconPolygon, IconRectangle, IconRedo, IconStar, IconText, IconUndo } from './icons.jsx';
 
@@ -195,6 +196,9 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
         {ready ? null : <div className="art-canvas-fallback">{fallback}</div>}
         {state.status === 'loading' ? <div className="art-canvas-opening" role="status"><TextShimmer active>{t('canvas.opening')}</TextShimmer></div> : null}
         {ready && snapshot !== null && snapshot.rows.length === 0 ? <p className="art-canvas-empty">{t('canvas.empty')}</p> : null}
+        {ready && mode === 'view' && snapshot !== null && snapshot.notes.length > 0 ? (
+          <DesignNoteLayer t={t} notes={snapshot.notes} viewport={snapshot.viewport} />
+        ) : null}
         {ready ? (
           <div className="art-canvas-dock" role="toolbar" aria-label={t('canvas.toolbar')}>
             {mode === 'edit' ? (

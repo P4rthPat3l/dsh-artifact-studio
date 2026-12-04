@@ -16,6 +16,8 @@ Use artifact_create when the user asks for an artifact. Match the requested type
 2. For an edit, read the saved artifact and pass its baseVersion. After a stale-write refusal, reread and reapply the change. Each version pins its recipe and page kit; change a recipe by passing it to artifact_update.
 3. Check the result against the request and the brief. Review returned warnings and batch any needed corrections. If a Mockup cannot be rendered because of a plugin error, report it rather than switching formats.
 
+When you call artifact_create or artifact_update from run_code, write the content as a template literal, escape its backslashes, backticks, and dollar signs as artifact_brief describes, and never drop content to avoid escaping.
+
 Use artifact_guide_update only when the user asks to save a convention or recipe. Workspace guides apply to one project. Library guides are shared across projects.
 `;
 

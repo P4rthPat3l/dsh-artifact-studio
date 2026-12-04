@@ -9,6 +9,7 @@ import { SceneGraph } from '@open-pencil/scene-graph';
 import type { SceneNode } from '@open-pencil/scene-graph';
 import { selectionToJSX } from '@open-pencil/design-jsx';
 import { CanvasRoot, LayerTreeRoot, provideEditor } from '@open-pencil/vue';
+import type { DesignNote } from '../../design-notes.js';
 import { aliasUnbundledFamilies } from '../../fonts.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { createCanvasBridge } from './bridge.js';
@@ -114,6 +115,13 @@ export interface CanvasProperties {
   text: TextProperties | null;
 }
 
+/** The editor viewport, in CSS pixels. */
+export interface CanvasViewport {
+  panX: number;
+  panY: number;
+  zoom: number;
+}
+
 /** A plain, serializable view of the canvas for the React inspector. */
 export interface CanvasSnapshot {
   selection: SelectedLayer[];
@@ -123,6 +131,8 @@ export interface CanvasSnapshot {
   canUndo: boolean;
   canRedo: boolean;
   zoom: number;
+  viewport: CanvasViewport;
+  notes: DesignNote[];
   tool: CanvasTool;
   fit: boolean;
 }

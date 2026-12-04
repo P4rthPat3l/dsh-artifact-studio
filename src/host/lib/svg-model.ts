@@ -1,4 +1,5 @@
 /** The page model a design export hands the SVG viewer, and its validator. */
+import type { DesignNote } from '../../design-notes.js';
 
 /** One run of text with its own style, inside a text box. */
 export interface SvgTextRun {
@@ -57,13 +58,17 @@ export interface SvgTextBox {
   clip: SvgClip | null;
 }
 
-/** Everything the viewer page needs: the shapes and the text. */
+/** One note pinned to a layer, shown on hover in the static HTML export. */
+export type SvgNote = DesignNote;
+
+/** Everything the viewer page needs: the shapes, the text, and the notes. */
 export interface SvgPageModel {
   width: number;
   height: number;
   /** The engine's SVG with every text element removed. */
   svg: string;
   texts: readonly SvgTextBox[];
+  notes: readonly SvgNote[];
   /** The families the design uses, so only those faces travel. */
   families: readonly string[];
 }
@@ -127,6 +132,18 @@ function isTextBox(value: unknown): boolean {
 }
 
 /**
+ * Tell one note from an unknown value.
+ * @param value the value.
+ * @returns whether it is a note.
+ */
+function isNote(value: unknown): value is SvgNote {
+  const note = fieldsOf(value);
+  if (note === null) return false;
+  if (typeof note['nodeId'] !== 'string' || typeof note['title'] !== 'string' || typeof note['text'] !== 'string') return false;
+  return ['x', 'y', 'width', 'height'].every((key) => typeof note[key] === 'number');
+}
+
+/**
  * Tell a page model from an unknown value read from the worker.
  * @param value the parsed response.
  * @returns whether it is a page model.
@@ -137,7 +154,9 @@ export function isSvgPageModel(value: unknown): value is SvgPageModel {
   if (typeof fields['width'] !== 'number' || typeof fields['height'] !== 'number') return false;
   if (typeof fields['svg'] !== 'string') return false;
   const texts = fields['texts'];
+  const notes = fields['notes'];
   const families = fields['families'];
   if (!Array.isArray(texts) || !texts.every(isTextBox)) return false;
+  if (!Array.isArray(notes) || !notes.every(isNote)) return false;
   return Array.isArray(families) && families.every((family: unknown) => typeof family === 'string');
 }

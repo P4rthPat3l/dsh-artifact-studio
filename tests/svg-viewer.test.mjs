@@ -43,7 +43,16 @@ function box(index, overrides = {}) {
  * @returns the model.
  */
 function model(texts, overrides = {}) {
-  return { width: 400, height: 900, svg: SHAPES, texts, families: ['Inter'], ...overrides };
+  return { width: 400, height: 900, svg: SHAPES, texts, notes: [], families: ['Inter'], ...overrides };
+}
+
+/**
+ * One note for a synthetic model.
+ * @param overrides fields to replace.
+ * @returns the note.
+ */
+function note(overrides = {}) {
+  return { nodeId: 'n1', title: 'Change 1', text: 'The header shows what can be cashed out.', x: 40, y: 60, width: 26, height: 26, ...overrides };
 }
 
 test('AC-SVG-001: the page is one self-contained document with shapes and text boxes', async () => {
@@ -123,5 +132,94 @@ test('AC-SVG-009: two touch pointers pinch the page and one finger pans after it
     assert.notEqual(pan.style.transform, beforePan, 'one finger did not pan after the pinch');
   } finally {
     dom.window.close();
+  }
+});
+
+test('AC-SVG-010: a note renders a pin over its layer and a card with its text', async () => {
+  const html = (await buildSvgViewerHtml({
+    title: 'Notes',
+    model: model([box(0)], { notes: [note()] }),
+  })).toString('utf8');
+  assert.equal((html.match(/class="dsh-note-pin"/g) ?? []).length, 1);
+  assert.match(html, /style="left:34px;top:54px;width:38px;height:38px"/);
+  assert.match(html, /aria-label="Show note: Change 1"/);
+  assert.match(html, /id="dsh-note-card"/);
+  assert.match(html, /Hover a dashed badge/);
+  assert.ok(html.includes('The header shows what can be cashed out.'));
+  assert.ok(!/src="https?:/.test(html) && !/href="https?:/.test(html) && !/url\(https?:/.test(html));
+  const hostile = (await buildSvgViewerHtml({
+    title: 'Notes',
+    model: model([box(0)], { notes: [note({ title: '<Note>', text: '</script><script>alert(1)</script>' })] }),
+  })).toString('utf8');
+  assert.ok(!hostile.includes('</script><script>alert'), 'a note must not close the page script');
+  assert.ok(hostile.includes('\\u003c/script>'), 'a note is JSON-escaped');
+  assert.ok(hostile.includes('aria-label="Show note: &lt;Note&gt;"'), 'a note title is attribute-escaped');
+});
+
+test('AC-SVG-011: a note opens on hover, stays when clicked, and closes on Escape', async () => {
+  const html = (await buildSvgViewerHtml({
+    title: 'Notes',
+    model: model([box(0)], { notes: [note()] }),
+  })).toString('utf8');
+  const dom = new JSDOM(html, { pretendToBeVisual: true, runScripts: 'dangerously', url: 'http://localhost/' });
+  const { window } = dom;
+  try {
+    const pin = window.document.querySelector('.dsh-note-pin');
+    const card = window.document.getElementById('dsh-note-card');
+    const title = window.document.getElementById('dsh-note-title');
+    const body = window.document.getElementById('dsh-note-text');
+    const hint = window.document.getElementById('dsh-note-hint');
+    assert.equal(card.hidden, true, 'the card starts hidden');
+    pin.dispatchEvent(new window.MouseEvent('pointerenter'));
+    assert.equal(card.hidden, false);
+    assert.equal(title.textContent, 'Change 1');
+    assert.equal(body.textContent, 'The header shows what can be cashed out.');
+    assert.equal(pin.getAttribute('aria-expanded'), 'true');
+    assert.equal(hint.hidden, true);
+    pin.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    pin.dispatchEvent(new window.MouseEvent('pointerleave'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(card.hidden, false, 'a clicked note stays open');
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(card.hidden, true);
+    assert.equal(pin.getAttribute('aria-expanded'), 'false');
+  } finally {
+    window.close();
+  }
+});
+
+test('AC-SVG-012: a page without notes carries no note layer', async () => {
+  const html = (await buildSvgViewerHtml({ title: 'Plain', model: model([box(0)]) })).toString('utf8');
+  assert.ok(!html.includes('dsh-note-pin'));
+  assert.ok(!html.includes('dsh-note-card'));
+  assert.ok(!html.includes('dsh-note-hint'));
+});
+
+
+test('AC-SVG-013: a pinned card follows the note the reader moves to', async () => {
+  const html = (await buildSvgViewerHtml({
+    title: 'Notes',
+    model: model([box(0)], { notes: [note(), note({ nodeId: 'n2', title: 'Change 2', text: 'Second note.', x: 40, y: 140 })] }),
+  })).toString('utf8');
+  const dom = new JSDOM(html, { pretendToBeVisual: true, runScripts: 'dangerously', url: 'http://localhost/' });
+  const { window } = dom;
+  try {
+    const pins = window.document.querySelectorAll('.dsh-note-pin');
+    const card = window.document.getElementById('dsh-note-card');
+    const title = window.document.getElementById('dsh-note-title');
+    pins[0].dispatchEvent(new window.MouseEvent('pointerenter'));
+    pins[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(card.hidden, false);
+    pins[1].dispatchEvent(new window.MouseEvent('pointerenter'));
+    assert.equal(title.textContent, 'Change 2');
+    pins[1].dispatchEvent(new window.MouseEvent('pointerleave'));
+    await new Promise((resolve) => setTimeout(resolve, 200));
+    assert.equal(card.hidden, false, 'the pinned card stays on the note the reader moved to');
+    assert.equal(title.textContent, 'Change 2');
+    assert.equal(pins[0].getAttribute('aria-expanded'), 'false');
+    assert.equal(pins[1].getAttribute('aria-expanded'), 'true');
+  } finally {
+    window.close();
   }
 });

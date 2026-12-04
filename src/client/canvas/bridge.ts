@@ -2,6 +2,7 @@ import { defineComponent, onScopeDispose, watch } from 'vue';
 import type { Component } from 'vue';
 import { useAppearance, useLayerTree, usePosition, useTypography } from '@open-pencil/vue';
 import type { Fill, SceneNode, Stroke } from '@open-pencil/scene-graph';
+import { designNotes } from '../../design-notes.js';
 import type { Editor } from '@open-pencil/core/editor';
 import type {
   CanvasProperties,
@@ -24,6 +25,8 @@ export const EMPTY_SNAPSHOT: CanvasSnapshot = {
   canUndo: false,
   canRedo: false,
   zoom: 1,
+  viewport: { panX: 0, panY: 0, zoom: 1 },
+  notes: [],
   tool: 'select',
   fit: true,
 };
@@ -156,6 +159,7 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
     const { tree, position, appearance, typography } = mounted;
     const nodes = editor.getSelectedNodes();
     const pageId = editor.state.currentPageId;
+    const page = editor.graph.getNode(pageId);
     const selection: SelectedLayer[] = nodes.map((node) => {
       const parent = node.parentId === null || node.parentId === pageId ? undefined : editor.graph.getNode(node.parentId);
       return { id: node.id, name: node.name, type: node.type, parentName: parent?.name ?? '' };
@@ -199,6 +203,8 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       canUndo: editor.undo.canUndo,
       canRedo: editor.undo.canRedo,
       zoom: editor.state.zoom,
+      viewport: { panX: editor.state.panX, panY: editor.state.panY, zoom: editor.state.zoom },
+      notes: page === undefined ? [] : designNotes(editor.graph, page),
       tool: toolFor(editor.state.activeTool),
       fit: isFit(),
     };

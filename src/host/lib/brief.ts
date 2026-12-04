@@ -72,7 +72,11 @@ Dark mode is opt in. The kit components follow it with no extra work. Add \`<met
 - In one batched pass, check 380 and 700 pixel panels and a wide view in light and dark when supported. Check overflow, long labels, reading order, keyboard focus, contrast, chart/table agreement, and every actual interaction. Check script/resource errors. Fix all concrete findings together and use at most one confirmation pass for normal refinement.
 - If browser verification is unavailable, state that rendering and interactions remain unverified. Do not install browser infrastructure or create repeated versions to compensate. If the user needs a saved deliverable, use source preflight and save once with that limit disclosed.
 - Derive charts, tables, labels, and selections from one dataset. Name sources, units, time range, baseline, and gaps. Never turn missing values into zero. Explain charts and diagrams in text as well as color.
-- If you selected a recipe, check that each required section answers its purpose. Section markers alone do not establish completeness. No warnings does not prove correctness, accessibility, or working interactions.`;
+- If you selected a recipe, check that each required section answers its purpose. Section markers alone do not establish completeness. No warnings does not prove correctness, accessibility, or working interactions.
+
+## Sending the content from run_code
+
+When you call artifact_create or artifact_update from run_code, write the content as a template literal. Double each backslash, and put a backslash in front of each backtick and each dollar sign that precedes an opening brace. Never drop code, markup, or text to avoid escaping.`;
 
 const DOCUMENT_AUTHORING = `## Document authoring
 
@@ -101,7 +105,11 @@ Name the decision or check still required, and its owner only when known.
 - Read the draft against the request and the recipe. Verify claims against sources, reconcile repeated numbers, and make sure each required section contains useful content rather than a heading alone.
 - Check heading order, links, table readability, code fences, and terminology. Review the requested DOCX or HTML export when available, especially wide tables and long headings. Do not claim an uninspected export is verified.
 - Documents have no automatic content warnings. No warnings does not prove factual correctness, completeness, or writing quality. State any unresolved evidence or export checks.
-- Export supports Markdown, DOCX, and printable HTML. Shared tokens style the editor and exports; do not add page CSS or a page kit to a document.`;
+- Export supports Markdown, DOCX, and printable HTML. Shared tokens style the editor and exports; do not add page CSS or a page kit to a document.
+
+## Sending the content from run_code
+
+When you call artifact_create or artifact_update from run_code, write the content as a template literal. Double each backslash, and put a backslash in front of each backtick and each dollar sign that precedes an opening brace. Never drop code, markup, or text to avoid escaping.`;
 
 const MOCKUP_AUTHORING = `## Mockup authoring
 
@@ -218,6 +226,7 @@ Call this artifact a mockup when you talk to the user. The tools still take type
 - Save once and check its version and warnings. Preview the saved result only to answer a new visual question.
 - Before saving, compare repeated elements side by side in the full-size render. Check matching wrapper insets and caption baselines, control sizes and right edges, and the spacing between each metric and its qualifier. Check that any large gap before a pinned footer is intentional.
 - Read the layout warnings: a line height under the font size, a text that leaves its frame, two texts that stack in a frame without flex, and a linked instance overlapping its caption are geometry mistakes, and each warning names the layer. Fix them all in one update.
+- A note for the static HTML export is a hidden Text child named "Note" inside the small marker it explains. Set visible={false}, position="absolute", x={0}, y={0}, and a wide w; the note text is the card body, and the layer's name is the card heading. Empty notes and visible "Note" layers are ignored, and the note is never drawn.
 - Mockups have no pinned generation snapshot. To change their appearance, restyle the Design JSX source explicitly; the built-in tokens do not re-theme saved literal colors or fonts.`;
 
 /** The layers in force, narrowest first, as the brief prints them. */

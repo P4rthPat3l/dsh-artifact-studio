@@ -32,6 +32,8 @@ function emptyCanvasSnapshot() {
     canUndo: false,
     canRedo: false,
     zoom: 1,
+    viewport: { panX: 0, panY: 0, zoom: 1 },
+    notes: [],
     tool: 'select',
     fit: true,
   };

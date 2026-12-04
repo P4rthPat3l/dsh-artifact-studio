@@ -4,6 +4,8 @@ import type { SceneNode } from '@open-pencil/scene-graph';
 import { headlessRenderNodes } from '@open-pencil/core/io/formats/raster';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
 import { withFillAlpha } from '../../svg-fills.js';
+import { designNotes } from '../../design-notes.js';
+import { descendants, isNodeVisible } from '../../scene-walk.js';
 import type { SvgClip, SvgMatrix, SvgPageModel, SvgTextBox, SvgTextRun } from '../lib/svg-model.js';
 
 /** The default family a text node takes when the design names none. */
@@ -87,24 +89,6 @@ function runsOf(node: SceneNode, base: SvgTextRun): SvgTextRun[] {
 }
 
 /**
- * Every node below the page, depth first.
- * @param graph the graph.
- * @param page the page node.
- * @returns the nodes.
- */
-function descendants(graph: SceneGraph, page: SceneNode): SceneNode[] {
-  const out: SceneNode[] = [];
-  const visit = (id: string): void => {
-    const node = graph.getNode(id);
-    if (node === undefined) return;
-    out.push(node);
-    for (const child of node.childIds) visit(child);
-  };
-  for (const id of page.childIds) visit(id);
-  return out;
-}
-
-/**
  * The page size from the SVG root the engine wrote.
  * @param svg the shapes SVG.
  * @returns the width and height.
@@ -134,7 +118,7 @@ export async function buildPageModel(graph: SceneGraph, page: SceneNode): Promis
   const families = new Set<string>();
   const texts: SvgTextBox[] = [];
   for (const node of descendants(graph, page)) {
-    if (node.type !== 'TEXT') continue;
+    if (node.type !== 'TEXT' || !isNodeVisible(graph, node)) continue;
     const text = node.text;
     if (text.trim() === '') continue;
     const world = getWorldMatrix(node, graph);
@@ -173,5 +157,5 @@ export async function buildPageModel(graph: SceneGraph, page: SceneNode): Promis
       clip: clipOf(graph, node, page.id),
     });
   }
-  return { width: size.width, height: size.height, svg: shapes, texts, families: [...families] };
+  return { width: size.width, height: size.height, svg: shapes, texts, notes: designNotes(graph, page), families: [...families] };
 }

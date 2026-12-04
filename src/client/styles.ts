@@ -428,6 +428,35 @@ body {
 .art-canvas-mount { position: absolute; inset: 0; }
 .art-canvas-mount[hidden] { display: none; }
 .art-canvas-mount:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: -2px; }
+.art-note-layer { position: absolute; inset: 0; z-index: 2; pointer-events: none; }
+.art-note-pin {
+  position: absolute; box-sizing: border-box; padding: 0;
+  border: 1.5px dashed color-mix(in srgb, var(--dsw-alias-state-business-primary) 65%, transparent);
+  border-radius: 999px; background: transparent; cursor: pointer; pointer-events: auto;
+}
+.art-note-pin:hover, .art-note-pin:focus-visible {
+  border-style: solid; border-color: var(--dsw-alias-state-business-primary);
+  background: color-mix(in srgb, var(--dsw-alias-state-business-primary) 10%, transparent);
+  outline: none;
+}
+.art-note-pin:focus-visible { outline: var(--dsw-focus-ring-width) solid var(--dsw-focus-ring-color, var(--dsw-alias-state-business-primary)); outline-offset: 2px; }
+.art-note-card {
+  position: absolute; z-index: 1; box-sizing: border-box; width: 320px; max-width: calc(100% - 24px);
+  max-height: calc(100% - 24px); overflow: auto; padding: 12px 36px 12px 14px;
+  border: .5px solid var(--dsw-alias-border-l2); border-radius: var(--dsw-radius-md);
+  background: var(--dsw-alias-bg-base); color: var(--dsw-alias-label-primary);
+  box-shadow: var(--dsw-shadow-lv2); pointer-events: auto;
+  font-size: var(--dsw-font-xxs-12-font-size); line-height: var(--dsw-font-xxs-12-line-height);
+}
+.art-note-card-kicker { margin: 0 0 4px; font-size: var(--dsw-font-xxxs-11-font-size); font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--dsw-alias-label-secondary); }
+.art-note-card-title { margin: 0 0 6px; font-size: var(--dsw-font-xs-13-font-size); font-weight: 600; line-height: var(--dsw-font-xs-13-line-height); }
+.art-note-card-text { margin: 0; white-space: pre-wrap; color: var(--dsw-alias-label-secondary); }
+.art-note-card-close {
+  position: absolute; top: 6px; right: 6px; width: 24px; height: 24px;
+  border: 0; border-radius: var(--dsw-radius-sm); background: transparent;
+  color: var(--dsw-alias-label-secondary); font-size: 16px; line-height: 1; cursor: pointer;
+}
+.art-note-card-close:hover, .art-note-card-close:focus-visible { background: var(--dsw-alias-interactive-bg-hover); color: var(--dsw-alias-label-primary); }
 .art-canvas-fallback { position: absolute; inset: 0; display: flex; overflow: auto; }
 .art-canvas-opening {
   position: absolute;
