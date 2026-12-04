@@ -98,6 +98,9 @@ export function apply(ctx: ClientContext): void {
         id: ARTIFACT_ID,
         kind: ARTIFACT_KIND,
         priority: 'extension',
+        // A visited tab hides instead of unmounting, so a switch keeps its mode,
+        // zoom, scroll, and selection, and coming back refetches nothing.
+        keepMounted: true,
         patterns: ['dsh-resource://artifact/**'],
         canOpen: (address) => parseArtifactAddress(address) !== undefined,
         title: (address) => {
@@ -114,6 +117,8 @@ export function apply(ctx: ClientContext): void {
         id: GALLERY_ID,
         kind: GALLERY_KIND,
         priority: 'extension',
+        // The list keeps its scroll and loaded pages while an artifact tab is open.
+        keepMounted: true,
         title: () => t('panel'),
         guide: [
           {

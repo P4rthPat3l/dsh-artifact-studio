@@ -978,6 +978,19 @@ test('AC-016: artifact tab restores from its address', async () => {
   await view.unmount();
 });
 
+test('AC-122: the right-panel tab types keep visited bodies mounted', async () => {
+  const host = fakeHost();
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  // The sidebar unmounts a body when another tab takes the pane unless the type
+  // asks it to keep one; a remounted tab reloads and loses its view state.
+  const artifact = records.tabs.find((item) => item.kind === 'artifact');
+  const gallery = records.tabs.find((item) => item.kind === 'artifacts');
+  assert.ok(artifact && gallery, 'both right-panel tab types must register');
+  assert.equal(artifact.keepMounted, true);
+  assert.equal(gallery.keepMounted, true);
+});
+
 test('AC-008: the full page lists projects and the library and opens a row', async () => {
   const host = fakeHost();
   host.state.artifacts.set('art_ws_gallery0001', { manifest: host.manifest('art_ws_gallery0001', 'page', 'Alpha report', 1), content: '' });
