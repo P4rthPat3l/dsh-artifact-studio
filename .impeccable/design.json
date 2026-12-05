@@ -1,13 +1,78 @@
 {
   "schemaVersion": 2,
-  "generatedAt": "2026-11-22T05:55:20.644Z",
+  "generatedAt": "2026-12-05T17:31:32.961Z",
   "title": "Artifact Studio design system",
   "extensions": {
+    "colorMeta": {
+      "primary": {
+        "role": "primary",
+        "displayName": "Harness Brand Blue"
+      },
+      "surface": {
+        "role": "neutral",
+        "displayName": "Host Base"
+      },
+      "panel": {
+        "role": "neutral",
+        "displayName": "Layer One"
+      },
+      "card": {
+        "role": "neutral",
+        "displayName": "Card Fill"
+      },
+      "text": {
+        "role": "neutral",
+        "displayName": "Primary Label"
+      },
+      "secondary-text": {
+        "role": "neutral",
+        "displayName": "Secondary Label"
+      },
+      "border": {
+        "role": "neutral",
+        "displayName": "Hairline Border"
+      },
+      "hover": {
+        "role": "neutral",
+        "displayName": "Hover Fill"
+      },
+      "selected": {
+        "role": "neutral",
+        "displayName": "Selected Fill"
+      },
+      "focus": {
+        "role": "primary",
+        "displayName": "Business Blue"
+      }
+    },
+    "typographyMeta": {
+      "metadata": {
+        "displayName": "Metadata",
+        "purpose": "Version, save state, and counts."
+      },
+      "control": {
+        "displayName": "Control",
+        "purpose": "Buttons, inputs, and compact lists."
+      },
+      "body": {
+        "displayName": "Body",
+        "purpose": "Explanatory text in panels and dialogs."
+      },
+      "title": {
+        "displayName": "Title",
+        "purpose": "Editor headers and section titles."
+      }
+    },
     "shadows": [
       {
         "name": "floating-panel",
         "value": "var(--dsw-elevation-panel)",
         "purpose": "Selection, formatting, and canvas toolbars."
+      },
+      {
+        "name": "note-card",
+        "value": "var(--dsw-shadow-lv2)",
+        "purpose": "A Mockup note card above the canvas."
       }
     ],
     "motion": [
@@ -15,6 +80,11 @@
         "name": "state-change",
         "value": "var(--ds-transition-duration-fast) var(--ds-ease-in-out)",
         "purpose": "Hover and local feedback, disabled for reduced motion."
+      },
+      {
+        "name": "toolbar-rise",
+        "value": "art-rise var(--ds-transition-duration-fast) var(--ds-ease-in-out)",
+        "purpose": "The document toolbar enters from 4px below, gated by reduced motion."
       }
     ],
     "breakpoints": [
@@ -25,6 +95,18 @@
       {
         "name": "stacked-gallery",
         "value": "520px"
+      },
+      {
+        "name": "sheet-bar-fold",
+        "value": "760px"
+      },
+      {
+        "name": "sheet-narrow",
+        "value": "520px"
+      },
+      {
+        "name": "ask-label",
+        "value": "420px"
       }
     ]
   },
@@ -47,9 +129,9 @@
     {
       "name": "Selected mode",
       "kind": "nav",
-      "description": "Selected and resting controls use distinct semantic fills.",
+      "description": "Resting controls stay quiet; the current mode takes the selected fill.",
       "html": "<nav class=\"ds-nav\"><button aria-current=\"page\">View</button><button>Edit</button><button>Code</button></nav>",
-      "css": ".ds-nav{display:flex;gap:2px;padding:4px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}.ds-nav button{height:28px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}.ds-nav [aria-current]{background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);box-shadow:var(--dsw-elevation-soft)}.ds-nav button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary)}"
+      "css": ".ds-nav{display:flex;gap:2px;padding:4px;border-radius:var(--dsw-radius-md);background:var(--dsw-alias-interactive-bg-hover)}.ds-nav button{height:28px;padding:0 12px;border:0;border-radius:var(--dsw-radius-sm);background:transparent;color:var(--dsw-alias-label-secondary);font:var(--dsw-font-xs-13)}.ds-nav [aria-current]{background:var(--dsw-alias-interactive-bg-hover-accent);color:var(--dsw-alias-label-primary)}.ds-nav button:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary)}"
     },
     {
       "name": "Current version tag",
@@ -65,5 +147,40 @@
       "html": "<article class=\"ds-card\" tabindex=\"0\"><strong>Artifact title</strong><span>Document · Saved</span></article>",
       "css": ".ds-card{display:grid;gap:4px;padding:12px;border:.5px solid var(--dsw-alias-border-l1);border-radius:var(--dsw-radius-md);background:var(--dsw-alias-card-fill);color:var(--dsw-alias-label-primary);font:var(--dsw-font-xxs-12)}.ds-card strong{font-weight:500}.ds-card span{color:var(--dsw-alias-label-secondary)}.ds-card:hover{background:var(--dsw-alias-card-fill-hover)}.ds-card:focus-visible{outline:2px solid var(--dsw-alias-state-business-primary)}"
     }
-  ]
+  ],
+  "narrative": {
+    "northStar": "The Quiet Workbench",
+    "overview": "The plugin is a workbench. Its chrome borrows the DeepSeek Harness visual language so artifacts feel native to the app, then gets out of the way: compact controls at the edges, the artifact holding the remaining space. Chrome values come from Harness tokens; artifact values stay artifact content.",
+    "keyCharacteristics": [
+      "Harness-native chrome with no palette of its own.",
+      "Artifact-first layout: headers and toolbars stay compact.",
+      "Dense controls at 20, 28, and 36 pixels.",
+      "Light and dark parity from semantic tokens.",
+      "A clear boundary between plugin chrome and artifact content."
+    ],
+    "rules": [
+      {
+        "name": "The Two Palettes Rule",
+        "body": "Chrome tokens never paint artifact content, and artifact tokens never paint chrome.",
+        "section": "colors"
+      },
+      {
+        "name": "The Host Voice Rule",
+        "body": "Chrome speaks in the host font family and scale. A Mockup's font and a document's typography belong to the artifact.",
+        "section": "typography"
+      }
+    ],
+    "dos": [
+      "Do verify 380px, 700px, and a wide pane in light and dark, including long names, hover, keyboard focus, pressed controls, errors, and loading.",
+      "Do preserve stored artifact colors. Spreadsheet text without a fill can need a display-only contrast correction against the host grid; saving must not change its style.",
+      "Do localize visible strings in both locale dictionaries, and call a design artifact a Mockup.",
+      "Do keep chrome on Harness tokens and artifact content on its own tokens or authored values."
+    ],
+    "donts": [
+      "Don't hard-code chrome palettes or fonts, add a parallel component library, or use a surface token for pressed state.",
+      "Don't restyle artifact content while changing chrome. Pages and Documents share DEFAULT_TOKENS, and a saved version pins its recipe and kit, never tokens.",
+      "Don't assume this file drives artifact generation. The brief is standalone and resolves optional saved recipes; DESIGN.md import and export need a separate host contract.",
+      "Don't paint the Note layer as design content; it is view chrome in the canvas and in the HTML export."
+    ]
+  }
 }
