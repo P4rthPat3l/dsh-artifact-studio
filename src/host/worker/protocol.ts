@@ -1,7 +1,7 @@
-import type { DesignInfo } from '../../contract.js';
+import type { DesignInfo, DesignNodeInfo, DesignNodeMatch } from '../../contract.js';
 
 /** Actions the host can ask the renderer to perform. */
-type WorkerAction = 'inspect' | 'preview' | 'export' | 'import-fig' | 'patch';
+type WorkerAction = 'inspect' | 'preview' | 'export' | 'import-fig' | 'patch' | 'node';
 
 /** Formats a design export can produce. */
 export type WorkerFormat = 'png' | 'svg' | 'fig' | 'html-svg';
@@ -19,8 +19,10 @@ export interface WorkerRequest {
   bytes?: string;
   /** The Design JSX of one layer, for a patch. Its single root replaces the layer at `targetPath` in place. */
   patch?: string;
-  /** The dotted index path from the page to one layer: the layer a patch replaces, or the layer to preview or export. */
+  /** The dotted index path from the page to one layer: the layer a patch replaces, or the layer to preview, export, or read. */
   targetPath?: string;
+  /** The name, type, or text a node query looks for. */
+  query?: string;
 }
 
 /** One successful answer. */
@@ -36,6 +38,12 @@ export interface WorkerSuccess {
   source?: string;
   /** The layer name when the request rendered one node. */
   name?: string;
+  /** The one layer a node read returned. */
+  node?: DesignNodeInfo;
+  /** The layers a node query matched, at most 50. */
+  matches?: DesignNodeMatch[];
+  /** Whether more layers matched than `matches` holds. */
+  truncated?: boolean;
 }
 
 /** One failed answer, with a stable artifact error code. */

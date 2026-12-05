@@ -12,6 +12,7 @@ import { createPreviewTool, createTools } from '../dist/host/lib/tools.js';
 
 const WORKSPACE_BASE = 'artifacts/workspaces';
 const DESIGN = '<Frame name="Card" w={320} p={24} bg="#ffffff" rounded={16} flex="col" gap={8}><Text size={24} weight={700} color="#111111">Quarterly</Text><Text size={14} color="#666666">Revenue is up.</Text></Frame>';
+const NESTED = '<Frame name="Board" w={400} p={20} bg="#ffffff" flex="col"><Frame name="Card" w={360} flex="col" gap={8}><Text name="Title" size={24} color="#111111">Quarterly</Text><Rectangle name="Rule" w={360} h={1} bg="#dddddd" /></Frame></Frame>';
 const ICON = '<Frame name="Icon" w={320} h={120}><Icon name="lucide:heart" size={24} /></Frame>';
 const FONT = '<Frame w={320} h={120}><Text font="Georgia" size={16}>Hello</Text></Frame>';
 const HOSTILE = '<Frame w={120} h={80}>{(() => { process.exit(7); return null; })()}</Frame>';
@@ -930,4 +931,92 @@ test('FEAT-007 AC-084: a wide first section does not hide other screens in the o
   const queue = [...result.designInfo.outline];
   for (const row of queue) queue.push(...(row.children ?? []));
   assert.equal(queue.length, 120);
+});
+
+test('FEAT-007 AC-137: a path read returns one layer with its bounds and JSX', async () => {
+  const { service, target } = await fixture();
+  const tool = createTools({ service, registry, workingDirectory: { ensure: async () => path.join(base, 'project-a') } })
+    .find((entry) => entry.name === 'artifact_read');
+  const exec = { agent: { id: 'ses-a' }, signal: new AbortController().signal };
+  const created = await service.create(target, { type: 'design', title: 'Nested', content: NESTED, source: agent });
+  const args = { id: created.id, path: '0.0.0' };
+  const value = await tool.execute(args, exec);
+  assert.equal(value.content, undefined, 'a layer read carries no content');
+  assert.equal(value.node.name, 'Title');
+  assert.equal(value.node.type, 'TEXT');
+  assert.equal(value.node.parentPath, '0.0');
+  assert.equal(value.node.parentName, 'Card');
+  assert.deepEqual([value.node.bounds.x, value.node.bounds.y], [20, 20], 'bounds are absolute');
+  assert.deepEqual([value.node.local.x, value.node.local.y], [0, 0], 'local geometry is relative to the parent');
+  assert.ok(value.node.bounds.width > 0 && value.node.bounds.height > 0);
+  assert.equal(value.node.text.characters, 'Quarterly');
+  assert.match(value.node.jsx, /<Text name="Title"/);
+  assert.match(value.node.jsx, /Quarterly/);
+  const rendered = tool.output.render(args, value)[0].text;
+  assert.match(rendered, /Layer 0\.0\.0 TEXT "Title" parent=0\.0 "Card"/);
+  assert.match(rendered, /absolute/);
+  assert.match(rendered, /JSX:/);
+
+  await assert.rejects(
+    tool.execute({ id: created.id, path: '9.9' }, exec),
+    (error) => error.code === 'artifact/bad-request' && /does not exist in the current design/.test(error.message),
+  );
+  await assert.rejects(
+    tool.execute({ id: created.id, path: '0', query: 'Card' }, exec),
+    (error) => error.code === 'artifact/bad-request' && /Send path or query, not both/.test(error.message),
+  );
+
+  const page = await service.create(target, { type: 'page', title: 'Page', content: '<p>x</p>', source: agent });
+  await assert.rejects(
+    tool.execute({ id: page.id, path: '0' }, exec),
+    (error) => error.code === 'artifact/unsupported-type' && /Only a design has layers to read/.test(error.message),
+  );
+
+  await service.update(target, created.id, { baseVersion: 1, content: NESTED.replace('name="Title"', 'name="Heading"'), source: editor });
+  const older = await tool.execute({ ...args, version: 1 }, exec);
+  assert.equal(older.readVersion, 1);
+  assert.equal(older.node.name, 'Title');
+  const current = await tool.execute(args, exec);
+  assert.equal(current.readVersion, 2);
+  assert.equal(current.node.name, 'Heading');
+  const spin = await service.create(target, { type: 'design', title: 'Spin', content: '<Frame name="Board" w={400} h={400}><Rectangle name="Spin" x={100} y={100} w={100} h={40} rotate={90} bg="#111111" /></Frame>', source: agent });
+  const rotated = await tool.execute({ id: spin.id, path: '0.0' }, exec);
+  assert.deepEqual([rotated.node.bounds.x, rotated.node.bounds.y, rotated.node.bounds.width, rotated.node.bounds.height], [130, 70, 40, 100], 'bounds are the axis-aligned box of the rotated layer');
+});
+
+test('FEAT-007 AC-138: a design query finds layers by name, type, and text', async () => {
+  const { service, target } = await fixture();
+  const tool = createTools({ service, registry, workingDirectory: { ensure: async () => path.join(base, 'project-a') } })
+    .find((entry) => entry.name === 'artifact_read');
+  const exec = { agent: { id: 'ses-a' }, signal: new AbortController().signal };
+  const created = await service.create(target, { type: 'design', title: 'Nested', content: NESTED, source: agent });
+
+  const byName = await tool.execute({ id: created.id, query: 'card' }, exec);
+  assert.equal(byName.content, undefined, 'a query read carries no content');
+  assert.deepEqual(byName.matches, [{ path: '0.0', name: 'Card', type: 'FRAME' }]);
+  assert.equal(byName.truncated, false);
+  assert.match(tool.output.render({ id: created.id, query: 'card' }, byName)[0].text, /- 0\.0 FRAME "Card"/);
+  assert.match(tool.output.render({ id: created.id, query: 'card' }, byName)[0].text, /artifact_read path/);
+
+  const byType = await tool.execute({ id: created.id, query: 'FRAME' }, exec);
+  assert.deepEqual(byType.matches.map((match) => match.path), ['0', '0.0']);
+  const byText = await tool.execute({ id: created.id, query: 'quarter' }, exec);
+  assert.deepEqual(byText.matches.map((match) => match.path), ['0.0.0']);
+
+  await assert.rejects(
+    tool.execute({ id: created.id, query: '' }, exec),
+    (error) => error.code === 'artifact/bad-request',
+  );
+
+  const many = '<Frame name="Board" w={600} flex="col">'
+    + Array.from({ length: 60 }, (_, index) => '<Rectangle name="Cell ' + String(index + 1) + '" w={10} h={10} />').join('')
+    + '<Rectangle name="Hidden note" w={10} h={10} visible={false} /></Frame>';
+  const big = await service.create(target, { type: 'design', title: 'Many', content: many, source: agent });
+  const capped = await tool.execute({ id: big.id, query: 'cell' }, exec);
+  assert.equal(capped.matches.length, 50);
+  assert.equal(capped.truncated, true);
+  assert.deepEqual(capped.matches.slice(0, 3).map((match) => match.name), ['Cell 1', 'Cell 2', 'Cell 3'], 'matches are in page order');
+  assert.equal(capped.matches[49].name, 'Cell 50');
+  const hidden = await tool.execute({ id: big.id, query: 'hidden' }, exec);
+  assert.deepEqual(hidden.matches.map((match) => match.path), ['0.60'], 'hidden layers are found');
 });

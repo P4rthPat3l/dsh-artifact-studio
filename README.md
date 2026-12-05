@@ -115,7 +115,7 @@ Tools read and write the same files the panel uses. They default to the session'
 | Tool | What it does |
 | --- | --- |
 | `artifact_create` | Create a page, document, spreadsheet, or mockup. |
-| `artifact_read` | Read content or one saved version, a mockup outline, or spreadsheet values. |
+| `artifact_read` | Read content or one saved version, a mockup outline or one layer, or spreadsheet values. |
 | `artifact_update` | Save a new version with replace-once edits or complete content. |
 | `artifact_patch` | Replace one mockup layer in place. |
 | `artifact_sheet_update` | Apply cell, range, row, column, and sheet operations. |
@@ -128,6 +128,8 @@ Tools read and write the same files the panel uses. They default to the session'
 | `artifact_guide_update` | Save project conventions or a recipe. |
 
 Eleven tools are always registered. `artifact_preview` appears only when the profile mounts durable image storage and model routes.
+
+For a mockup, `artifact_read` also takes `path` or `query`, both versioned. `path` returns one layer's type, name, parent, axis-aligned bounds, local geometry, layout, text, constraints, paint and effect summaries, and JSX; a frame carries its whole subtree in its JSX, so descend with path for a smaller layer. `query` matches layer names, exact types, and text, and returns up to 50 dotted paths to read with `path`. Send one or the other.
 
 ### Custom workflows
 

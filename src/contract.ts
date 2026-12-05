@@ -142,6 +142,58 @@ export interface DesignInfo {
   outline?: DesignOutlineRow[];
 }
 
+/** One layer read from a design by its dotted path. */
+export type DesignNodeInfo = {
+  path: string;
+  name: string;
+  type: string;
+  parentPath: string | null;
+  parentName: string | null;
+  /** The layer's axis-aligned box in page coordinates, rotation included. */
+  bounds: { x: number; y: number; width: number; height: number };
+  local: { x: number; y: number; width: number; height: number; rotation: number; opacity: number; visible: boolean; locked: boolean };
+  layout: {
+    mode: string;
+    direction: string;
+    gap: number;
+    padding: { top: number; right: number; bottom: number; left: number };
+    primaryAlign: string;
+    counterAlign: string;
+    positioning: string;
+  };
+  /** The text properties of a TEXT layer; null for every other type. */
+  text: {
+    characters: string;
+    family: string;
+    weight: number;
+    size: number;
+    lineHeight: number | null;
+    letterSpacing: number;
+    align: string;
+    verticalAlign: string;
+    autoResize: string;
+    case: string;
+    maxLines: number | null;
+  } | null;
+  constraints: { horizontal: string; vertical: string };
+  /** One entry per fill. A gradient keeps its type, opacity, and visibility but no stops. */
+  fills: Array<{ type: string; color: string | null; opacity: number; visible: boolean }>;
+  strokes: Array<{ type: string; color: string | null; weight: number; align: string }>;
+  effects: Array<{ type: string; radius: number; spread: number; x: number; y: number }>;
+  /** How many direct children the layer has. */
+  children: number;
+  /** The main component's name for an INSTANCE, whose JSX serializes as a Frame. */
+  componentName: string | null;
+  jsx: string;
+};
+
+/** One layer a design query matched. */
+export type DesignNodeMatch = {
+  path: string;
+  name: string;
+  type: string;
+};
+
 /** One rendered preview of a design, plus the summary that came with it. */
 export interface PreviewResult {
   mediaType: string;

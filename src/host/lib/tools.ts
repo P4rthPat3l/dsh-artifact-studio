@@ -261,6 +261,111 @@ function outlineText(rows: readonly JsonValue[]): string {
 }
 
 /**
+ * A number from a tool value, with a missing or null value read as `none`.
+ * @param value the value.
+ * @returns the text.
+ */
+function numberText(value: JsonValue | undefined): string {
+  if (typeof value !== 'number') return 'none';
+  return String(Math.round(value * 1000) / 1000);
+}
+
+/**
+ * The paints of a layer in one line: a solid's hex, and a gradient's type.
+ * @param paints the paint values.
+ * @returns the text.
+ */
+function paintsText(paints: readonly JsonValue[]): string {
+  if (paints.length === 0) return 'none';
+  return paints.map((paint) => {
+    const fields = record(paint);
+    const color = typeof fields.color === 'string' ? ' ' + fields.color : '';
+    return `${String(fields.type)}${color} opacity=${numberText(fields.opacity)} visible=${String(fields.visible)}`;
+  }).join('; ');
+}
+
+/**
+ * The strokes of a layer in one line.
+ * @param strokes the stroke values.
+ * @returns the text.
+ */
+function strokesText(strokes: readonly JsonValue[]): string {
+  if (strokes.length === 0) return 'none';
+  return strokes.map((stroke) => {
+    const fields = record(stroke);
+    const color = typeof fields.color === 'string' ? ' ' + fields.color : '';
+    return `${String(fields.type)}${color} weight=${numberText(fields.weight)} align=${String(fields.align)}`;
+  }).join('; ');
+}
+
+/**
+ * The effects of a layer in one line.
+ * @param effects the effect values.
+ * @returns the text.
+ */
+function effectsText(effects: readonly JsonValue[]): string {
+  if (effects.length === 0) return 'none';
+  return effects.map((effect) => {
+    const fields = record(effect);
+    return `${String(fields.type)} radius=${numberText(fields.radius)} spread=${numberText(fields.spread)} x=${numberText(fields.x)} y=${numberText(fields.y)}`;
+  }).join('; ');
+}
+
+/**
+ * The compact block the model reads for one design layer: its identity,
+ * geometry, layout, paints, and JSX.
+ * @param node the node value.
+ * @returns the text.
+ */
+function nodeText(node: Record<string, JsonValue>): string {
+  const bounds = record(node.bounds ?? null);
+  const local = record(node.local ?? null);
+  const layout = record(node.layout ?? null);
+  const padding = record(layout.padding ?? null);
+  const constraints = record(node.constraints ?? null);
+  const parentPath = typeof node.parentPath === 'string' ? node.parentPath : undefined;
+  const parentName = typeof node.parentName === 'string' ? node.parentName : undefined;
+  const parent = parentPath === undefined ? 'page' : `${parentPath} "${String(parentName)}"`;
+  const constraintsLine = `Constraints horizontal=${String(constraints.horizontal)} vertical=${String(constraints.vertical)}.`;
+    const lines = [
+    `Layer ${String(node.path)} ${String(node.type)} "${String(node.name)}" parent=${parent} children=${numberText(node.children)}`,
+    `Bounds x=${numberText(bounds.x)} y=${numberText(bounds.y)} width=${numberText(bounds.width)} height=${numberText(bounds.height)} (absolute). Local x=${numberText(local.x)} y=${numberText(local.y)} width=${numberText(local.width)} height=${numberText(local.height)} rotation=${numberText(local.rotation)} opacity=${numberText(local.opacity)} visible=${String(local.visible)} locked=${String(local.locked)}.`,
+    `Layout mode=${String(layout.mode)} direction=${String(layout.direction)} gap=${numberText(layout.gap)} padding=${numberText(padding.top)}/${numberText(padding.right)}/${numberText(padding.bottom)}/${numberText(padding.left)} primaryAlign=${String(layout.primaryAlign)} counterAlign=${String(layout.counterAlign)} positioning=${String(layout.positioning)}.`,
+    constraintsLine,
+    `Fills ${paintsText(Array.isArray(node.fills) ? node.fills : [])}.`,
+    `Strokes ${strokesText(Array.isArray(node.strokes) ? node.strokes : [])}.`,
+    `Effects ${effectsText(Array.isArray(node.effects) ? node.effects : [])}.`,
+  ];
+  const text = node.text;
+  if (text !== null && typeof text === 'object' && !Array.isArray(text)) {
+    const fields = record(text);
+    lines.push(
+      `Text "${String(fields.characters)}" family=${String(fields.family)} weight=${numberText(fields.weight)} size=${numberText(fields.size)} lineHeight=${numberText(fields.lineHeight)} letterSpacing=${numberText(fields.letterSpacing)} align=${String(fields.align)} verticalAlign=${String(fields.verticalAlign)} autoResize=${String(fields.autoResize)} case=${String(fields.case)} maxLines=${numberText(fields.maxLines)}.`,
+    );
+  }
+  if (typeof node.componentName === 'string') {
+    lines.push(`Component "${node.componentName}"; this instance is written as a Frame.`);
+  }
+  lines.push('JSX:', String(node.jsx));
+  return lines.join('\n');
+}
+
+/**
+ * The list of layers a query matched.
+ * @param matches the match values.
+ * @param truncated whether more exist.
+ * @returns the text.
+ */
+function matchesText(matches: readonly JsonValue[], truncated: boolean): string {
+  const lines = matches.map((match) => {
+    const row = record(match);
+    return `- ${String(row.path)} ${String(row.type)} "${String(row.name)}"`;
+  });
+  const head = `${matches.length} layer${matches.length === 1 ? '' : 's'} matched${truncated ? '; more exist, narrow the query' : ''}. Read one layer with artifact_read path.`;
+  return [head, ...lines].join('\n');
+}
+
+/**
  * The bounded evaluated read of one sheet, from the values argument.
  * @param workbook the sheet workbook.
  * @param raw the values argument.
@@ -395,8 +500,11 @@ export function createTools(host: ToolHost): ToolDefinition[] {
 
   const read: ToolDefinition = {
     name: 'artifact_read',
-    description:
+    description: [
       'Read an artifact\'s current content and version, or an earlier version. Read before updating an artifact the user may have edited. Pass workspaceId for an artifact in another project.',
+      'For a design, pass path to read one layer instead of reading the source: its type, name, parent, axis-aligned bounds, local geometry, layout, text, constraints, paint and effect summaries, and its serialized JSX. A frame carries its whole subtree in its JSX, so descend with path for a smaller layer. Read the layer before patching it. A path read carries no content.',
+      'For a design, pass query to find layers by name or text substring, or by exact type. It returns up to 50 paths and a truncated flag; read one with path. Send path or query, not both.',
+    ].join('\n'),
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -404,6 +512,8 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       properties: {
         id: { type: 'string', description: 'Artifact id from artifact_create or artifact_list.' },
         version: { type: 'integer', description: 'An earlier version to read. Omit for the current one.' },
+        path: { type: 'string', minLength: 1, description: 'For a design, read only this layer by its dotted path from the outline, with its JSX and axis-aligned bounds. Send path or query, not both.' },
+        query: { type: 'string', minLength: 1, description: 'For a design, find up to 50 layers whose name or text contains this text, or whose type matches it exactly. Read one result with path. Send path or query, not both.' },
         outline: { type: 'boolean', description: 'For a design, include the layer outline with paths for artifact_patch, and for a one-layer artifact_preview or artifact_export. Defaults to false; set it when you plan to patch or inspect one layer.' },
         values: {
           type: 'object',
@@ -421,11 +531,24 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       schema: {
         type: 'object',
         additionalProperties: false,
-        required: ['artifact', 'readVersion', 'content'],
+        required: ['artifact', 'readVersion'],
         properties: {
           artifact: SUMMARY_SCHEMA,
           readVersion: { type: 'integer' },
           content: { type: 'string' },
+          node: {
+            type: 'object',
+            description: 'One design layer when path was sent: its bounds, local geometry, layout, text, paints, effects, children, and JSX. The read carries no content.',
+          },
+          matches: {
+            type: 'array',
+            description: 'The design layers a query matched, by dotted path. The read carries no content.',
+            items: { type: 'object' },
+          },
+          truncated: {
+            type: 'boolean',
+            description: 'Whether a design query found more than the 50 returned matches.',
+          },
           designInfo: {
             type: 'object',
             description: 'The compiled summary of a design: pages, nodes, type counts, fonts, and warnings.',
@@ -444,6 +567,13 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       render: (_args, value) => {
         const fields = record(value);
         const artifact = record(fields.artifact ?? null);
+        const readLine = `${line(artifact, 'Artifact')} Showing version ${String(fields.readVersion)}.`;
+        if (fields.node !== undefined) {
+          return [{ type: 'text', text: `${readLine}\n\n${nodeText(record(fields.node))}` }];
+        }
+        if (Array.isArray(fields.matches)) {
+          return [{ type: 'text', text: `${readLine}\n\n${matchesText(fields.matches, fields.truncated === true)}` }];
+        }
         const info = record(fields.designInfo ?? null);
         const outlineRows = Array.isArray(info.outline) ? info.outline : [];
         const outlineBlock = outlineRows.length === 0 ? '' : '\n\nOutline (paths for artifact_patch, artifact_preview, and artifact_export):\n' + outlineText(outlineRows);
@@ -459,7 +589,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         return [
           {
             type: 'text',
-            text: `${line(artifact, 'Artifact')} Showing version ${String(fields.readVersion)}.${summaryLine}${sheetLine}${valuesBlock}${outlineBlock}\n\n${String(fields.content)}`,
+            text: `${readLine}${summaryLine}${sheetLine}${valuesBlock}${outlineBlock}\n\n${String(fields.content)}`,
           },
         ];
       },
@@ -468,7 +598,26 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       const fields = fieldsOf(args);
       const id = requiredString(fields, 'id');
       const target = await targetFor(host, exec, id.startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
-      const result = await service.read(target, id, optionalInteger(fields, 'version'));
+      const version = optionalInteger(fields, 'version');
+      const layerPath = optionalString(fields, 'path');
+      const query = optionalString(fields, 'query');
+      if (layerPath !== undefined && query !== undefined) {
+        throw new ArtifactError('artifact/bad-request', 'Send path or query, not both.');
+      }
+      const layerInput = layerPath !== undefined
+        ? { version, path: layerPath }
+        : query === undefined ? undefined : { version, query };
+      if (layerInput !== undefined) {
+        const layer = await service.readNode(target, id, layerInput);
+        const artifact = summary(layer.manifest, target);
+        if ('node' in layer) {
+          const value: JsonValue = { artifact, readVersion: layer.version, node: layer.node };
+          return value;
+        }
+        const value: JsonValue = { artifact, readVersion: layer.version, matches: layer.matches, truncated: layer.truncated };
+        return value;
+      }
+      const result = await service.read(target, id, version);
       const info = result.designInfo;
       const wantOutline = fields.outline === true;
       const workbook = result.manifest.type === 'sheet' ? parseSheetWorkbook(result.content) : undefined;

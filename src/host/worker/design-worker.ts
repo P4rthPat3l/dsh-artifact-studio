@@ -1,7 +1,7 @@
 import { Buffer } from 'node:buffer';
 import fs from 'node:fs/promises';
-import { SceneGraph } from '@open-pencil/scene-graph';
-import type { SceneNode } from '@open-pencil/scene-graph';
+import { SceneGraph, getAxisAlignedWorldBounds } from '@open-pencil/scene-graph';
+import type { Effect, Fill, SceneNode, Stroke } from '@open-pencil/scene-graph';
 import { designJSXRenderer } from '@open-pencil/core/design-jsx';
 import { fontManager } from '@open-pencil/core/text';
 import { createLinter } from '@open-pencil/core/lint';
@@ -9,14 +9,14 @@ import { computeContentBounds, headlessRenderNodes, initCanvasKit } from '@open-
 import { SkiaRenderer } from '@open-pencil/core/canvas';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig';
-import { selectionToJSX } from '@open-pencil/design-jsx';
+import { sceneNodeToJSX, selectionToJSX } from '@open-pencil/design-jsx';
 import { getTextMeasurer, installTextMeasurer, layoutAuthoredNodes } from '@open-pencil/core/layout';
-import type { DesignInfo, DesignOutlineRow } from '../../contract.js';
+import type { DesignInfo, DesignNodeInfo, DesignNodeMatch, DesignOutlineRow } from '../../contract.js';
 import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
 import { withFillAlpha } from '../../svg-fills.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { descendants, isNodeVisible } from '../../scene-walk.js';
-import { buildPageModel } from './page-model.js';
+import { buildPageModel, colorHex } from './page-model.js';
 import type { WorkerRequest, WorkerResponse } from './protocol.js';
 
 /** The Roboto faces the package ships, by style. */
@@ -312,6 +312,149 @@ function nodeAtPath(graph: SceneGraph, page: SceneNode, path: string): SceneNode
   return node;
 }
 
+
+/**
+ * A paint as a node read reports it: a solid keeps its hex, and a gradient
+ * carries no stops.
+ * @param paint the engine paint.
+ * @returns the summary.
+ */
+function paintOf(paint: Fill): DesignNodeInfo['fills'][number] {
+  return {
+    type: String(paint.type),
+    color: paint.type === 'SOLID' ? colorHex(paint.color) : null,
+    opacity: paint.opacity,
+    visible: paint.visible,
+  };
+}
+
+/**
+ * A stroke as a node read reports it.
+ * @param stroke the engine stroke.
+ * @returns the summary.
+ */
+function strokeOf(stroke: Stroke): DesignNodeInfo['strokes'][number] {
+  return {
+    type: String(stroke.type),
+    color: stroke.type === 'SOLID' ? colorHex(stroke.color) : null,
+    weight: stroke.weight,
+    align: String(stroke.align),
+  };
+}
+
+/**
+ * An effect as a node read reports it.
+ * @param effect the engine effect.
+ * @returns the summary.
+ */
+function effectOf(effect: Effect): DesignNodeInfo['effects'][number] {
+  return {
+    type: String(effect.type),
+    radius: effect.radius,
+    spread: effect.spread,
+    x: effect.offset.x,
+    y: effect.offset.y,
+  };
+}
+
+/**
+ * Every layer below the page with the dotted path that reaches it.
+ * @param graph the graph.
+ * @param page the page node.
+ * @returns the layers in page order.
+ */
+function layeredNodes(graph: SceneGraph, page: SceneNode): Array<{ node: SceneNode; path: string }> {
+  const layers: Array<{ node: SceneNode; path: string }> = [];
+  const queue = [{ node: page, path: '' }];
+  for (const parent of queue) {
+    for (const [index, id] of parent.node.childIds.entries()) {
+      const node = graph.getNode(id);
+      if (node === undefined) continue;
+      const path = parent.path === '' ? String(index) : parent.path + '.' + String(index);
+      layers.push({ node, path });
+      queue.push({ node, path });
+    }
+  }
+  return layers;
+}
+
+/**
+ * Whether a layer answers a query: a name or text substring, or its exact type.
+ * @param node the layer.
+ * @param needle the lowercased query.
+ * @returns whether it matches.
+ */
+function matchesQuery(node: SceneNode, needle: string): boolean {
+  if (node.name.toLowerCase().includes(needle)) return true;
+  if (String(node.type).toLowerCase() === needle) return true;
+  return node.type === 'TEXT' && node.text.toLowerCase().includes(needle);
+}
+
+/**
+ * One layer's readable summary, bounded to what a revision needs: no engine
+ * properties, paint stops, or child nodes beyond their counts.
+ * @param graph the graph.
+ * @param page the page node.
+ * @param node the layer.
+ * @param path the layer's dotted path.
+ * @returns the summary.
+ */
+function nodeInfo(graph: SceneGraph, page: SceneNode, node: SceneNode, path: string): DesignNodeInfo {
+  const bounds = getAxisAlignedWorldBounds(node, graph);
+  const parent = node.parentId === null ? undefined : graph.getNode(node.parentId);
+  const isTopLevel = parent === undefined || parent.id === page.id;
+  const component = node.type === 'INSTANCE' ? graph.getMainComponent(node.id) : undefined;
+  return {
+    path,
+    name: node.name,
+    type: String(node.type),
+    parentPath: isTopLevel ? null : path.slice(0, path.lastIndexOf('.')),
+    parentName: isTopLevel || parent === undefined ? null : parent.name,
+    bounds: { x: bounds.x, y: bounds.y, width: bounds.width, height: bounds.height },
+    local: {
+      x: node.x,
+      y: node.y,
+      width: node.width,
+      height: node.height,
+      rotation: node.rotation,
+      opacity: node.opacity,
+      visible: node.visible,
+      locked: node.locked,
+    },
+    layout: {
+      mode: String(node.layoutMode),
+      direction: node.layoutDirection,
+      gap: node.itemSpacing,
+      padding: { top: node.paddingTop, right: node.paddingRight, bottom: node.paddingBottom, left: node.paddingLeft },
+      primaryAlign: String(node.primaryAxisAlign),
+      counterAlign: String(node.counterAxisAlign),
+      positioning: String(node.layoutPositioning),
+    },
+    text: node.type === 'TEXT'
+      ? {
+          characters: node.text,
+          family: node.fontFamily,
+          weight: node.fontWeight,
+          size: node.fontSize,
+          lineHeight: node.lineHeight,
+          letterSpacing: node.letterSpacing,
+          align: String(node.textAlignHorizontal),
+          verticalAlign: String(node.textAlignVertical),
+          autoResize: String(node.textAutoResize),
+          case: String(node.textCase),
+          maxLines: node.maxLines,
+        }
+      : null,
+    constraints: { horizontal: String(node.horizontalConstraint), vertical: String(node.verticalConstraint) },
+    fills: node.fills.map(paintOf),
+    strokes: node.strokes.map(strokeOf),
+    effects: node.effects.map(effectOf),
+    children: node.childIds.length,
+    componentName: component?.name ?? null,
+    jsx: sceneNodeToJSX(node.id, graph),
+  };
+}
+
 /**
  * Apply one patch to a compiled design and return the stored source that
  * results. The patch renders beside its target with layout deferred, takes the
@@ -580,6 +723,30 @@ async function handle(source: string, request: WorkerRequest): Promise<WorkerRes
       message: 'The design has no top-level elements. Wrap the layout in a <Frame>.',
     };
   }
+  if (request.action === 'node') {
+    if (request.targetPath !== undefined) {
+      const node = nodeAtPath(compiled.graph, compiled.page, request.targetPath);
+      if (node === undefined) {
+        return { ok: false, code: 'artifact/bad-request', message: 'Layer path "' + request.targetPath + '" does not exist in the current design. Read the outline again for a fresh path.' };
+      }
+      return { ok: true, info, node: nodeInfo(compiled.graph, compiled.page, node, request.targetPath) };
+    }
+    const needle = (request.query ?? '').trim().toLowerCase();
+    if (needle === '') {
+      return { ok: false, code: 'artifact/bad-request', message: 'A layer query needs a name, type, or text to find.' };
+    }
+    const matches: DesignNodeMatch[] = [];
+    let truncated = false;
+    for (const layer of layeredNodes(compiled.graph, compiled.page)) {
+      if (!matchesQuery(layer.node, needle)) continue;
+      if (matches.length === 50) {
+        truncated = true;
+        break;
+      }
+      matches.push({ path: layer.path, name: layer.node.name, type: String(layer.node.type) });
+    }
+    return { ok: true, info, matches, truncated };
+  }
   if (request.action === 'inspect') return { ok: true, info };
   let nodeIds = compiled.page.childIds;
   let name: string | undefined;
@@ -637,7 +804,7 @@ async function readRequest(): Promise<WorkerRequest> {
   const fields: Record<string, unknown> = { ...parsed };
   if (typeof fields.nonce !== 'string' || fields.nonce === '') throw new Error('The design request has no nonce.');
   if (typeof fields.source !== 'string') throw new Error('The design request has no source.');
-  if (fields.action !== 'inspect' && fields.action !== 'preview' && fields.action !== 'export' && fields.action !== 'import-fig' && fields.action !== 'patch') {
+  if (fields.action !== 'inspect' && fields.action !== 'preview' && fields.action !== 'export' && fields.action !== 'import-fig' && fields.action !== 'patch' && fields.action !== 'node') {
     throw new Error('The design request has an unknown action.');
   }
   return {
@@ -649,6 +816,7 @@ async function readRequest(): Promise<WorkerRequest> {
     ...(typeof fields.bytes === 'string' ? { bytes: fields.bytes } : {}),
     ...(typeof fields.patch === 'string' ? { patch: fields.patch } : {}),
     ...(typeof fields.targetPath === 'string' ? { targetPath: fields.targetPath } : {}),
+    ...(typeof fields.query === 'string' ? { query: fields.query } : {}),
   };
 }
 

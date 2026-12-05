@@ -8,7 +8,7 @@ owner: Parth Patel
 created: 2026-11-14
 last_updated: 2026-12-05
 last_verified_commit: null
-version: 0.18.7
+version: 0.18.8
 tags:
   - artifacts
   - openpencil
@@ -474,7 +474,7 @@ Status: **Inferred**. The files exist, the typecheck is clean, and 159 tests pas
 
 Status: **Inferred** (implemented, uncommitted)
 
-`artifact_create` and `artifact_update` accept `type: "design"`. `artifact_read` returns the source plus `designInfo`. `artifact_list` accepts `type: "design"`. `artifact_export` accepts `png`, `svg`, and `fig`. `artifact_export` and `artifact_preview` accept a dotted layer `path` from the outline to render one frame, component, or layer; a layer export is `png` or `svg`, because the other formats carry the whole design.
+`artifact_create` and `artifact_update` accept `type: "design"`. `artifact_read` returns the source plus `designInfo`; with `path` it returns one layer's `DesignNodeInfo` and with `query` up to 50 `DesignNodeMatch` rows, both without `content` and neither one using the summary cache. `artifact_list` accepts `type: "design"`. `artifact_export` accepts `png`, `svg`, and `fig`. `artifact_export` and `artifact_preview` accept a dotted layer `path` from the outline to render one frame, component, or layer; a layer export is `png` or `svg`, because the other formats carry the whole design.
 
 ```ts
 interface DesignInfo {
@@ -484,6 +484,39 @@ interface DesignInfo {
   fonts: string[];
   warnings: string[];
   outline?: DesignOutlineRow[];
+}
+
+interface DesignNodeInfo {
+  path: string;
+  name: string;
+  type: string;
+  parentPath: string | null;
+  parentName: string | null;
+  bounds: { x: number; y: number; width: number; height: number }; // absolute, before rotation
+  local: { x: number; y: number; width: number; height: number; rotation: number; opacity: number; visible: boolean; locked: boolean };
+  layout: {
+    mode: string; direction: string; gap: number;
+    padding: { top: number; right: number; bottom: number; left: number };
+    primaryAlign: string; counterAlign: string; positioning: string;
+  };
+  text: {
+    characters: string; family: string; weight: number; size: number;
+    lineHeight: number | null; letterSpacing: number; align: string;
+    verticalAlign: string; autoResize: string; case: string; maxLines: number | null;
+  } | null;
+  constraints: { horizontal: string; vertical: string } | null;
+  fills: Array<{ type: string; color: string | null; opacity: number; visible: boolean }>;
+  strokes: Array<{ type: string; color: string | null; weight: number; align: string }>;
+  effects: Array<{ type: string; radius: number; spread: number; x: number; y: number }>;
+  children: number;
+  componentName: string | null;
+  jsx: string;
+}
+
+interface DesignNodeMatch {
+  path: string;
+  name: string;
+  type: string;
 }
 ```
 
@@ -538,7 +571,8 @@ One JSON request on stdin, one JSON response on stdout.
 type WorkerRequest =
   | { action: 'inspect'; source: string }
   | { action: 'preview'; source: string; maxSide: number }
-  | { action: 'export'; source: string; format: 'png' | 'svg' | 'fig' };
+  | { action: 'export'; source: string; format: 'png' | 'svg' | 'fig' }
+  | { action: 'node'; source: string; targetPath?: string; query?: string };
 ```
 
 ### Engine Asset Route
@@ -760,6 +794,7 @@ A preview is keyed by the sha256 of the source. The current version's cache is r
 | BR-043 | Inferred | A `Text` wraps only at a width it is given. The mockup brief requires `w="fill"` or a numeric `w` on every paragraph inside a frame, and the worker warns when an auto-width text is drawn as one line wider than its box, because OpenPencil 0.16.0 lays such text out at the parent's width while its paint draws one line. Remove the warning when the engine paints the box it measured | `src/host/lib/brief.ts`, `src/host/worker/design-worker.ts` | AC-134 |
 | BR-044 | Inferred | A design whose summary holds an `INSTANCE` or `COMPONENT_SET`, or whose mounted canvas finds one, does not open Edit. The engine's JSX writer maps both to a plain frame, so a canvas save would detach the link; the tab disables Edit, names the source as the editor, and returns to View if a linked layer appears after an external write | `src/client/artifact-tab.tsx`, `src/client/design-guard.ts`, `src/client/canvas/entry.ts` | AC-136 |
 | BR-045 | Inferred | The appearance inspector edits paint lists, effects, corners, and blend through the canvas handle. A paint patch changes one paint at a time, so several fills and strokes survive; an unsupported paint keeps its type and fields when only its alpha or visibility changes; a gradient keeps its transform when only its stops change; one control edit is one undo entry; a multi-selection keeps the bulk fill and stroke color | `src/client/design-appearance.tsx`, `src/client/canvas/appearance.ts`, `src/client/canvas/bridge.ts` | AC-135 |
+| BR-046 | Inferred | A design read takes `path` to return one layer or `query` to find up to 50 by name substring, exact type, or text substring. A layer read returns its type, name, parent, axis-aligned bounds, local geometry, layout, text, constraints, bounded paint and effect summaries, child count, linked component name, and JSX; a frame carries its whole subtree in its JSX. A missing path is refused with fresh-path guidance, a non-design is refused, both arguments together are refused, and both reads honor `version` without the summary cache | `src/contract.ts`, `src/host/worker/design-worker.ts`, `src/host/lib/design-render.ts`, `src/host/lib/service.ts`, `src/host/lib/tools.ts` | AC-137, AC-138 |
 
 ## 15. Acceptance Criteria and Cases
 
@@ -1524,6 +1559,28 @@ Tests: `tests/design-appearance.test.mjs` covers the conversions. A live GUI pas
 
 The guard exists because `selectionToJSX` maps `INSTANCE` and `COMPONENT_SET` to `Frame`. Tests: `tests/design-guard.test.mjs` covers the summary predicate. The live pass opened a design with one Component and one Instance: Edit was disabled with the linked-components title and View stayed selected. `tests/client.test.mjs` names this AC for the disabled control and the return to View; its heavy run is pending.
 
+### AC-137: One mockup layer reads with its bounds and JSX
+
+**Given** a saved design, or an earlier version of it, holding nested layers
+**When** `artifact_read` is called with `path` and the version
+**Then** the result carries the layer's name, type, parent path and name, axis-aligned bounds, local geometry, layout, text, constraints, paint and effect summaries, child count, and JSX
+**And** the result carries no `content`
+**And** a missing path is refused with `artifact/bad-request`, and a non-design is refused with `artifact/unsupported-type`
+**And** a version read returns that version's layer.
+
+Test: `tests/design.test.mjs`.
+
+### AC-138: A mockup query finds layers by name, type, or text
+
+**Given** a saved design
+**When** `artifact_read` is called with `query`
+**Then** it matches a layer name substring, an exact type case-insensitively, or a `TEXT` layer's text substring, hidden layers included
+**And** it returns at most 50 paths in page order, with `truncated` true when more exist
+**And** the result carries no `content`
+**And** an empty query, or `path` sent with `query`, is refused with `artifact/bad-request`.
+
+Test: `tests/design.test.mjs`.
+
 ### Mockup authoring benchmark
 
 Run one fresh top-level session at a time in this workspace. Use the `ptc` preset and `ollama/deepseek-v4.1-flash:1017` with Max reasoning. For a before-and-after comparison, run the exact prompt on both builds with the same workspace inputs and model settings. Do not treat the earlier open-ended showcase runs as the control.
@@ -1637,6 +1694,7 @@ Notes: Design JSX is compiled and evaluated by sucrase inside the child, so it i
 - A headless Chrome run of the built `assets/canvas.engine.js` exercised the real bridge (not the fake): it mounted in View, listed and expanded rows, selected a text layer, read its quote with path and JSX, previewed and committed a width with one undo entry, undid it, switched tool and mode, fitted, set zoom, and destroyed the mount. The React chrome itself was checked by client tests only; no desktop GUI pass was run for Phase 7.
 - Commands after each phase: `npm run typecheck`, `npm test`, `npm pack --dry-run`, then the packaged install check in §25.
 - On 2026-12-05, `tests/design-appearance.test.mjs` and `tests/design-guard.test.mjs` cover the appearance conversions and the linked-layer predicate as pure units; both pass with typecheck and lint. A live GUI pass through `scripts/dsh-web-check.mjs` opened a mockup in Edit and read the fill, stroke, effect, corner, and blend controls; selecting a linear-gradient rectangle showed two stops, their positions and alphas, and an angle; adding a stroke produced one undo entry and Undo restored the paint list; a second design with one Component and one Instance had Edit disabled with the linked-components title. No page errors. The panel wiring and the disabled Edit control are named in `tests/client.test.mjs` and are pending on this machine.
+- On 2026-12-05, the layer read is covered by two tests in `tests/design.test.mjs` named AC-137 and AC-138: a nested design reads one layer with its parent, axis-aligned bounds, and JSX; a missing path and a non-design are refused; a version read returns that version's layer; name, type, and text queries return the expected paths; and a 60-layer design reports a truncated query. Typecheck, lint, build, and a direct renderer check pass; the heavy design suite is left for Parth.
 - On 2026-12-03, the built client was checked in the running Web GUI through `scripts/dsh-web-check.mjs`: a two-version mockup opened, the current version drew in the canvas, then version 1 from History kept the same canvas with `data-ready=1`, no `img.art-design-image`, Edit disabled, and the zoom dock at 14%. Three Zoom in clicks read 25% and the version bar stayed on version 1, with no console or page errors. The client suite (`tests/client.test.mjs`, including the rewritten AC-022 tests) has not been run on this machine.
 
 ## 21. Performance and Reliability
@@ -2026,6 +2084,7 @@ Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for 
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.18.8 | 2026-12-05 | Agents can read one mockup layer, or find layers, without reading a large source. `artifact_read` takes `path` to return the layer's type, name, parent, axis-aligned bounds, local geometry, layout, text, constraints, paint and effect summaries, child count, linked component name, and JSX without `content`; it takes `query` to match names, exact types, or text and return up to 50 paths with a `truncated` flag. A missing path, a non-design, and both arguments together are refused, and both reads honor `version` without using the summary cache. Added AC-137, AC-138, and BR-046; the mockup brief and README point at the new read. Typecheck, lint, build, and a direct renderer check pass; the heavy design suite is pending on Parth's machine. |
 | 0.18.7 | 2026-12-05 | The mockup inspector now edits fills, strokes, effects, corner radii, and the blend mode, so a visual change no longer needs an agent round trip. A paint list accepts solids and linear, radial, angular, or diamond gradients with editable stops and an angle; each paint has its own alpha and visibility, and a layer keeps multiple fills and strokes. A stroke carries weight, alignment, dash, cap, and join. Effects add drop and inner shadows and layer, background, and foreground blurs with their color, offset, radius, and spread. The appearance panel adds the four corners and the 17 blend modes. A design holding a linked instance or component set no longer opens Edit: the engine's JSX writer maps `INSTANCE` and `COMPONENT_SET` to a plain frame, so a canvas save would detach them; Edit stays off and names the source as the editor. Added AC-135, AC-136, BR-044, BR-045, DEC-020, DEC-021, `tests/design-appearance.test.mjs`, and `tests/design-guard.test.mjs`. Typecheck, lint, build, and both new unit tests pass. A live GUI pass opened a mockup in Edit, read the fill, stroke, effect, corner, and blend controls, opened a gradient with its stops and angle, added a stroke, and undid it with no page errors; a design with one Component and one Instance had Edit disabled with the linked-components title. The client suite is pending on Parth's machine. |
 | 0.18.6 | 2026-12-05 | A mockup's note pins drifted off their layers during a View pan: the drag and middle-button pan wrote the editor's pan state directly, so no viewport change reached the note layer and the pins stayed at their old screen positions while the design moved. Both pans now move the view through the editor's `pan` action, so the pins, the dock's fit state, and the canvas update from one event. Wheel zoom and the dock zoom already did this and still keep the pins on their layer. Added `tests/note-browser.mjs`, a real-GUI check of hover, click, Escape, Edit/View, Ctrl+wheel zoom, the drag and middle-button pan, and a dock zoom after panning; the pan assertion fails on the old code at `0.00` instead of `-120.00` and passes now. Typecheck, lint, and build pass. The package version moves to 0.18.6 so the cached canvas asset is refetched. |
 | 0.18.5 | 2026-12-05 | The static HTML export now works on a phone. A fitted board made the note pins a few pixels wide, so at 720 px or a coarse pointer the pins and the hover hint are hidden and a counted Notes button opens a sheet with one row per distinct note, and a repeated note opens its first instance; a row centers its layer on the board and opens the card as a bottom sheet. Both close buttons are 40 by 40 there. A wide screen keeps the pins and hover card unchanged, and the page is still one offline file. Added AC-091, BR-042, and AC-SVG-014. Typecheck, lint, build, and `tests/svg-viewer.test.mjs` pass; Chromium phone and desktop passes saw no page errors. The package version moves to 0.18.5 so the cached canvas asset is refetched. |

@@ -8,6 +8,16 @@ import { designNotes } from '../../design-notes.js';
 import { descendants, isNodeVisible } from '../../scene-walk.js';
 import type { SvgClip, SvgMatrix, SvgPageModel, SvgTextBox, SvgTextRun } from '../lib/svg-model.js';
 
+/**
+ * A colour as `#rrggbb`, the text both worker outputs print.
+ * @param color the engine colour.
+ * @returns the hex text.
+ */
+export function colorHex(color: { r: number; g: number; b: number }): string {
+  const channel = (value: number): string => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, '0');
+  return '#' + channel(color.r) + channel(color.g) + channel(color.b);
+}
+
 /** The default family a text node takes when the design names none. */
 const DEFAULT_FAMILY = 'Inter';
 /** How small the layout raster is; it exists only to fix text heights. */
@@ -29,9 +39,8 @@ interface Paint {
 function paintOf(fills: readonly { visible?: boolean; type: string; color: { r: number; g: number; b: number; a?: number }; opacity?: number }[] | undefined): Paint {
   const fill = fills?.find((entry) => entry.visible !== false && entry.type === 'SOLID');
   if (fill === undefined) return { color: '#000000', alpha: 1 };
-  const channel = (value: number): string => Math.round(Math.max(0, Math.min(1, value)) * 255).toString(16).padStart(2, '0');
   const alpha = fill.opacity ?? 1;
-  return { color: '#' + channel(fill.color.r) + channel(fill.color.g) + channel(fill.color.b), alpha };
+  return { color: colorHex(fill.color), alpha };
 }
 
 /**

@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { DesignInfo } from '../../contract.js';
+import type { DesignInfo, DesignNodeInfo, DesignNodeMatch } from '../../contract.js';
 import type { WorkerFormat, WorkerRequest, WorkerResponse, WorkerSuccess } from '../worker/protocol.js';
 import { ArtifactError } from './errors.js';
 import { isSvgPageModel } from './svg-model.js';
@@ -167,6 +167,34 @@ export class DesignRenderer {
    */
   async inspect(source: string): Promise<DesignInfo> {
     return (await this.request(source, { action: 'inspect' })).info;
+  }
+
+  /**
+   * Compile a source and read one layer without rasterizing it.
+   * @param source the Design JSX source.
+   * @param targetPath the dotted layer path from the page.
+   * @returns the layer summary.
+   */
+  async readNode(source: string, targetPath: string): Promise<DesignNodeInfo> {
+    const response = await this.request(source, { action: 'node', targetPath });
+    if (response.node === undefined) {
+      throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer.');
+    }
+    return response.node;
+  }
+
+  /**
+   * Compile a source and find layers by name, type, or text without rasterizing it.
+   * @param source the Design JSX source.
+   * @param query the name or text substring, or the exact type.
+   * @returns the matches and whether more exist.
+   */
+  async queryNodes(source: string, query: string): Promise<{ matches: DesignNodeMatch[]; truncated: boolean }> {
+    const response = await this.request(source, { action: 'node', query });
+    if (response.matches === undefined) {
+      throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer matches.');
+    }
+    return { matches: response.matches, truncated: response.truncated === true };
   }
 
   /**

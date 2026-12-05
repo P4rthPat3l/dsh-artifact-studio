@@ -6,6 +6,8 @@ import type {
   ArtifactPayload,
   ArtifactType,
   DesignInfo,
+  DesignNodeInfo,
+  DesignNodeMatch,
   ExportFormat,
   ExportedFile,
   ListResult,
@@ -40,6 +42,11 @@ export interface Target {
   readonly workspaceId?: string;
   readonly scope?: Scope;
 }
+
+/** What one design layer read returns: one layer, or a bounded set of matches. */
+type DesignLayerRead =
+  | { manifest: Manifest; version: number; node: DesignNodeInfo }
+  | { manifest: Manifest; version: number; matches: DesignNodeMatch[]; truncated: boolean };
 
 /** Where a cached preview lives, keyed by the source's content hash. */
 interface PreviewPaths {
@@ -278,6 +285,32 @@ export class ArtifactService {
       if (info !== undefined) payload.designInfo = info;
     }
     return payload;
+  }
+
+  /**
+   * Read one layer of a saved design, or the layers a query matches. The
+   * summary cache is not used: the read compiles the requested version's
+   * source once and returns no content.
+   * @param target the caller's context.
+   * @param id the artifact id.
+   * @param input the version and either the layer path or the query.
+   * @returns the layer, or the matches and whether more exist.
+   */
+  async readNode(
+    target: Target,
+    id: string,
+    input: { version?: number; path: string } | { version?: number; query: string },
+  ): Promise<DesignLayerRead> {
+    const root = await this.root(target, id);
+    const result = await this.store.read(root, id, input.version);
+    if (result.manifest.type !== 'design') {
+      throw new ArtifactError('artifact/unsupported-type', 'Only a design has layers to read.', { type: result.manifest.type });
+    }
+    if ('path' in input) {
+      return { manifest: result.manifest, version: result.version, node: await this.designs.readNode(result.content, input.path) };
+    }
+    const matches = await this.designs.queryNodes(result.content, input.query);
+    return { manifest: result.manifest, version: result.version, matches: matches.matches, truncated: matches.truncated };
   }
 
   /**
