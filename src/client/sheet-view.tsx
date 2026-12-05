@@ -98,7 +98,6 @@ export function SheetView(props: SheetViewProps) {
       handleRef.current = null;
     };
     // The editor mounts once; content, editability, and appearance go through the handle.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

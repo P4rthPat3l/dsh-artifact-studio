@@ -138,7 +138,6 @@ export function DocView({ markdown, revision, editable, label, loadingLabel, fai
       handleRef.current = null;
     };
     // The editor mounts once; content and editability changes go through the handle below.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   useEffect(() => {

@@ -333,7 +333,6 @@ function ArtifactCover({ t, view }: { t: Translator; view: ArtifactView }) {
       cancel();
     };
     // The address and version fully describe the preview this card needs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, key, version, type]);
 
   useEffect(() => {
@@ -354,7 +353,6 @@ function ArtifactCover({ t, view }: { t: Translator; view: ArtifactView }) {
       cancelled = true;
     };
     // The address and version fully describe the payload this card needs.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [visible, key, version]);
 
   useEffect(() => {
@@ -610,7 +608,6 @@ function useScopeList(
       clearTimeout(timer);
     };
     // key captures scope, projects, context, query, and type.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [key, changes, pages]);
 
   return { state, more: () => setPages((value) => value + 1) };
