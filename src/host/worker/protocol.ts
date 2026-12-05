@@ -19,6 +19,8 @@ export interface WorkerRequest {
   bytes?: string;
   /** The Design JSX of one layer, for a patch. Its single root replaces the layer at `targetPath` in place. */
   patch?: string;
+  /** Property changes for one layer, as sent by the host. The worker validates every field. */
+  changes?: unknown;
   /** The dotted index path from the page to one layer: the layer a patch replaces, or the layer to preview, export, or read. */
   targetPath?: string;
   /** The name, type, or text a node query looks for. */

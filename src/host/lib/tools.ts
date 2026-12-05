@@ -1,4 +1,4 @@
-import type { Manifest, PreviewResult, Scope } from '../../contract.js';
+import type { DesignNodeChanges, Manifest, PreviewResult, Scope } from '../../contract.js';
 import type { SheetWorkbook } from '../../sheet/index.js';
 import { checkPage } from './checks.js';
 import { SheetError, applySheetOperations, checkSheetWorkbook, evaluateWorkbook, parseSheetWorkbook, serializeSheetWorkbook, sheetOverview, sheetValues } from '../../sheet/index.js';
@@ -708,19 +708,34 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   const patch: ToolDefinition = {
     name: 'artifact_patch',
     description: [
-      'Apply one layer-level change to a design without resending the whole source. Read the design first (outline: true) for layer ids, then send the complete Design JSX of one element; its single root replaces the named layer in place, keeping its position among its siblings.',
+      'Apply one layer-level change without resending the whole source. Read the layer first, then send exactly one of patch or changes. patch replaces the layer with one complete JSX element. changes sets text, fill or stroke color, opacity, visibility, position, or size. Layout-owned geometry and paints other than exactly one solid are refused; use patch instead.',
       'Patch the one screen or component you are editing. Use artifact_update instead when most of the source changes, or when the design holds component instances, which a patch refuses because a patch save would downgrade them to plain frames.',
       'The whole design is re-serialized and validated before saving, and a stale baseVersion is refused like any other write. The result carries the fresh outline, so you can chain patches without re-reading.',
     ].join('\n'),
     parameters: {
       type: 'object',
       additionalProperties: false,
-      required: ['id', 'baseVersion', 'targetPath', 'patch'],
+      required: ['id', 'baseVersion', 'targetPath'],
       properties: {
         id: { type: 'string', description: 'Design artifact id.' },
         baseVersion: { type: 'integer', description: 'The version your change is based on; a stale value is refused.' },
         targetPath: { type: 'string', description: 'The dotted path of the layer to replace, such as "0.1", from the outline in artifact_read or a previous patch.' },
         patch: { type: 'string', description: 'The complete Design JSX of one element, including the full subtree of the target. Exactly one root element.' },
+        changes: {
+          type: 'object', additionalProperties: false,
+          description: 'Set text, fill, stroke, opacity, visible, x, y, width, or height. Send patch or changes, not both.',
+          properties: {
+            text: { type: 'string', description: 'Non-empty text.' },
+            fill: { type: 'string', description: 'Solid fill color as #rrggbb.' },
+            stroke: { type: 'string', description: 'Solid stroke color as #rrggbb.' },
+            opacity: { type: 'number', description: 'Opacity from 0 to 1.' },
+            visible: { type: 'boolean', description: 'Layer visibility.' },
+            x: { type: 'number', description: 'Horizontal position.' },
+            y: { type: 'number', description: 'Vertical position.' },
+            width: { type: 'number', description: 'Positive width.' },
+            height: { type: 'number', description: 'Positive height.' },
+          },
+        },
         workspaceId: WORKSPACE_PARAM,
       },
     },
@@ -742,9 +757,41 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       const fields = fieldsOf(args);
       const id = requiredString(fields, 'id');
       const target = await targetFor(host, exec, id.startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
+      const patch = optionalString(fields, 'patch');
+      const raw = fields.changes;
+      if (patch !== undefined && raw !== undefined) throw new ArtifactError('artifact/bad-request', 'Send patch or changes, not both.');
+      if (patch === undefined && raw === undefined) throw new ArtifactError('artifact/bad-request', 'Send patch or changes.');
+      if (patch !== undefined && patch.trim() === '') throw new ArtifactError('artifact/bad-request', 'patch must be non-empty.');
+      let changes: DesignNodeChanges | undefined;
+      if (raw !== undefined) {
+        const values = fieldsOf(raw);
+        const keys = Object.keys(values);
+        if (keys.length === 0) throw new ArtifactError('artifact/bad-request', 'changes must not be empty.');
+        for (const key of keys) {
+          const value = values[key];
+          const valid = key === 'text' ? typeof value === 'string' && value.length > 0
+            : key === 'fill' || key === 'stroke' ? typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
+            : key === 'visible' ? typeof value === 'boolean'
+            : key === 'opacity' ? typeof value === 'number' && Number.isFinite(value) && value >= 0 && value <= 1
+            : key === 'width' || key === 'height' ? typeof value === 'number' && Number.isFinite(value) && value > 0
+            : key === 'x' || key === 'y' ? typeof value === 'number' && Number.isFinite(value) : false;
+          if (!valid) throw new ArtifactError('artifact/bad-request', 'Invalid changes field "' + key + '".', { field: key });
+        }
+        changes = {
+          ...(typeof values.text === 'string' ? { text: values.text } : {}),
+          ...(typeof values.fill === 'string' ? { fill: values.fill } : {}),
+          ...(typeof values.stroke === 'string' ? { stroke: values.stroke } : {}),
+          ...(typeof values.visible === 'boolean' ? { visible: values.visible } : {}),
+          ...(typeof values.opacity === 'number' ? { opacity: values.opacity } : {}),
+          ...(typeof values.x === 'number' ? { x: values.x } : {}),
+          ...(typeof values.y === 'number' ? { y: values.y } : {}),
+          ...(typeof values.width === 'number' ? { width: values.width } : {}),
+          ...(typeof values.height === 'number' ? { height: values.height } : {}),
+        };
+      }
       const manifest = await service.patchDesign(target, id, {
         baseVersion: requiredInteger(fields, 'baseVersion'),
-        patch: requiredString(fields, 'patch'),
+        patch, changes,
         targetPath: requiredString(fields, 'targetPath'),
         source: { origin: 'agent', action: 'update', ...(exec.agent === undefined ? {} : { sessionId: exec.agent.id }) },
       });

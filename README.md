@@ -117,7 +117,7 @@ Tools read and write the same files the panel uses. They default to the session'
 | `artifact_create` | Create a page, document, spreadsheet, or mockup. |
 | `artifact_read` | Read content or one saved version, a mockup outline or one layer, or spreadsheet values. |
 | `artifact_update` | Save a new version with replace-once edits or complete content. |
-| `artifact_patch` | Replace one mockup layer in place. |
+| `artifact_patch` | Replace one mockup layer or change its properties in place. |
 | `artifact_sheet_update` | Apply cell, range, row, column, and sheet operations. |
 | `artifact_list` | List artifacts in a project or the library. |
 | `artifact_export` | Write a standalone file in one supported format, or one mockup layer as PNG or SVG. |

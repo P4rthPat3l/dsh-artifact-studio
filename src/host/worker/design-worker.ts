@@ -465,10 +465,11 @@ function nodeInfo(graph: SceneGraph, page: SceneNode, node: SceneNode, path: str
  * @returns the response.
  */
 async function handlePatch(source: string, request: WorkerRequest): Promise<WorkerResponse> {
-  const patch = request.patch ?? '';
+  const patch = request.patch;
+  const changes = request.changes;
   const targetPath = request.targetPath ?? '';
-  if (patch.trim() === '' || targetPath === '') {
-    return { ok: false, code: 'artifact/bad-request', message: 'A patch needs the patch JSX and the targetPath of the layer it replaces.' };
+  if ((patch === undefined) === (changes === undefined) || targetPath === '' || (patch !== undefined && patch.trim() === '')) {
+    return { ok: false, code: 'artifact/bad-request', message: 'Send a targetPath and exactly one of patch or changes.' };
   }
   let compiled: Compiled;
   try {
@@ -495,6 +496,67 @@ async function handlePatch(source: string, request: WorkerRequest): Promise<Work
   if (parent === undefined) {
     return { ok: false, code: 'artifact/bad-request', message: 'Patch path "' + targetPath + '" has no parent.' };
   }
+  if (changes !== undefined) {
+    if (changes === null || typeof changes !== 'object' || Array.isArray(changes)) {
+      return { ok: false, code: 'artifact/bad-request', message: 'changes must be an object.' };
+    }
+    const fail = (field: string, reason: string): WorkerResponse => ({
+      ok: false, code: 'artifact/bad-request',
+      message: 'Layer "' + target.name + '" at ' + targetPath + ': ' + field + ' ' + reason + ". Send that layer's JSX through patch.",
+    });
+    const values: Record<string, unknown> = { ...changes };
+    const entries = Object.entries(values);
+    if (entries.length === 0) return fail('changes', 'must not be empty');
+    const fields: Partial<SceneNode> = {};
+    const color = (hex: string, previous: { r: number; g: number; b: number; a: number }) => ({
+      ...previous, r: parseInt(hex.slice(1, 3), 16) / 255, g: parseInt(hex.slice(3, 5), 16) / 255, b: parseInt(hex.slice(5, 7), 16) / 255,
+    });
+    for (const [key, value] of entries) {
+      if (key === 'text') {
+        if (typeof value !== 'string' || value === '') return fail(key, 'must be a non-empty string');
+        if (target.type !== 'TEXT') return fail(key, 'requires a TEXT layer');
+        if (target.styleRuns.length > 0) return fail(key, 'cannot replace styled text runs');
+        fields.text = value;
+      } else if (key === 'fill') {
+        if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) return fail(key, 'must be a #rrggbb color');
+        const fill = target.fills[0];
+        if (target.fills.length !== 1 || fill?.type !== 'SOLID') return fail(key, 'requires exactly one solid paint');
+        fields.fills = [{ ...fill, color: color(value, fill.color) }];
+      } else if (key === 'stroke') {
+        if (typeof value !== 'string' || !/^#[0-9a-f]{6}$/i.test(value)) return fail(key, 'must be a #rrggbb color');
+        const stroke = target.strokes[0];
+        if (target.strokes.length !== 1 || stroke?.type !== 'SOLID') return fail(key, 'requires exactly one solid paint');
+        fields.strokes = [{ ...stroke, color: color(value, stroke.color) }];
+      } else if (key === 'visible') {
+        if (typeof value !== 'boolean') return fail(key, 'must be boolean');
+        fields.visible = value;
+      } else if (key === 'opacity' || key === 'x' || key === 'y' || key === 'width' || key === 'height') {
+        if (typeof value !== 'number' || !Number.isFinite(value)) return fail(key, 'must be finite');
+        if (key === 'opacity' && (value < 0 || value > 1)) return fail(key, 'must be between 0 and 1');
+        if ((key === 'x' || key === 'y') && parent.layoutMode !== 'NONE' && target.layoutPositioning !== 'ABSOLUTE') return fail(key, 'is owned by the parent layout');
+        if (key === 'width' || key === 'height') {
+          if (value <= 0) return fail(key, 'must be positive');
+          if (target.type === 'TEXT') return fail(key, 'cannot size a TEXT layer');
+          if (parent.layoutMode !== 'NONE') return fail(key, 'is owned by the parent layout');
+          const hugs = target.layoutMode === 'HORIZONTAL' ? (key === 'width' ? target.primaryAxisSizing : target.counterAxisSizing) === 'HUG'
+            : target.layoutMode === 'VERTICAL' ? (key === 'height' ? target.primaryAxisSizing : target.counterAxisSizing) === 'HUG'
+            : target.layoutMode === 'GRID' && key === 'height' && target.gridTemplateRows.length === 0;
+          if (hugs) return fail(key, 'is recomputed by the layer layout');
+          if (key === 'width') fields.width = value;
+          else fields.height = value;
+        } else if (key === 'opacity') fields.opacity = value;
+        else if (key === 'x') fields.x = value;
+        else if (key === 'y') fields.y = value;
+      } else return fail(key, 'is not supported');
+    }
+    if (!sceneNodeToJSX(target.id, compiled.graph)) return fail('changes', 'cannot serialize this layer');
+    compiled.graph.updateNode(target.id, fields);
+    layoutAuthoredNodes(compiled.graph, [target.id]);
+    const next = selectionToJSX(compiled.page.childIds, compiled.graph);
+    if (next === null) return { ok: false, code: 'artifact/design-render-failed', message: 'The patched design produced no source.' };
+    return { ok: true, source: next, info: summarize(compiled.graph, compiled.page, compiled.renderWarnings) };
+  }
+  if (patch === undefined) return { ok: false, code: 'artifact/bad-request', message: 'A patch needs JSX.' };
   const index = parent.childIds.indexOf(target.id);
   let results;
   try {
@@ -815,6 +877,7 @@ async function readRequest(): Promise<WorkerRequest> {
     ...(fields.format === 'png' || fields.format === 'svg' || fields.format === 'fig' || fields.format === 'html-svg' ? { format: fields.format } : {}),
     ...(typeof fields.bytes === 'string' ? { bytes: fields.bytes } : {}),
     ...(typeof fields.patch === 'string' ? { patch: fields.patch } : {}),
+    ...(fields.changes === undefined ? {} : { changes: fields.changes }),
     ...(typeof fields.targetPath === 'string' ? { targetPath: fields.targetPath } : {}),
     ...(typeof fields.query === 'string' ? { query: fields.query } : {}),
   };

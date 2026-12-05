@@ -3,7 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { DesignInfo, DesignNodeInfo, DesignNodeMatch } from '../../contract.js';
+import type { DesignInfo, DesignNodeChanges, DesignNodeInfo, DesignNodeMatch } from '../../contract.js';
 import type { WorkerFormat, WorkerRequest, WorkerResponse, WorkerSuccess } from '../worker/protocol.js';
 import { ArtifactError } from './errors.js';
 import { isSvgPageModel } from './svg-model.js';
@@ -253,15 +253,13 @@ export class DesignRenderer {
   }
 
   /**
-   * Apply one patch to a stored design: the patch's single root replaces the
-   * layer at the dotted path, and the whole design re-serializes.
+   * Replace one layer or change its properties, then re-serialize the design.
    * @param source the stored Design JSX source.
-   * @param patch the Design JSX of one layer.
-   * @param targetPath the dotted index path of the layer the patch replaces.
+   * @param input the target path and replacement JSX or property changes.
    * @returns the patched source and its summary.
    */
-  async patch(source: string, patch: string, targetPath: string): Promise<PatchedDesign> {
-    const response = await this.request(source, { action: 'patch', patch, targetPath });
+  async patch(source: string, input: { targetPath: string; patch?: string; changes?: DesignNodeChanges }): Promise<PatchedDesign> {
+    const response = await this.request(source, { action: 'patch', ...input });
     if (typeof response.source !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no patched source.');
     }

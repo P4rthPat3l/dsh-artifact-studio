@@ -142,6 +142,19 @@ export interface DesignInfo {
   outline?: DesignOutlineRow[];
 }
 
+/** Properties an agent can change on one design layer. */
+export interface DesignNodeChanges {
+  text?: string;
+  fill?: string;
+  stroke?: string;
+  opacity?: number;
+  visible?: boolean;
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
 /** One layer read from a design by its dotted path. */
 export type DesignNodeInfo = {
   path: string;

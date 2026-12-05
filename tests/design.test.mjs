@@ -1020,3 +1020,48 @@ test('FEAT-007 AC-138: a design query finds layers by name, type, and text', asy
   const hidden = await tool.execute({ id: big.id, query: 'hidden' }, exec);
   assert.deepEqual(hidden.matches.map((match) => match.path), ['0.60'], 'hidden layers are found');
 });
+
+test('FEAT-007 AC-139: a patch changes one layer without resending its JSX', async () => {
+  const { service, target } = await fixture();
+  const tools = Object.fromEntries(createTools({ service, registry, workingDirectory: { ensure: async () => path.join(base, 'project-a') } }).map((tool) => [tool.name, tool]));
+  const exec = { agent: { id: 'ses-a' }, signal: new AbortController().signal };
+  const created = await service.create(target, { type: 'design', title: 'Card', content: DESIGN, source: agent });
+  const patch = (version, targetPath, changes) => tools.artifact_patch.execute({ id: created.id, baseVersion: version, targetPath, changes }, exec);
+  const read = (path) => tools.artifact_read.execute({ id: created.id, path }, exec);
+  assert.equal((await patch(1, '0', { fill: '#aabbcc', opacity: 0.5 })).version, 2);
+  let card = (await read('0')).node;
+  assert.equal(card.fills[0].color.toLowerCase(), '#aabbcc');
+  assert.equal(card.local.opacity, 0.5);
+  assert.equal((await read('0.1')).node.text.characters, 'Revenue is up.');
+  assert.equal((await patch(2, '0.0', { text: 'Annual' })).version, 3);
+  assert.equal((await read('0.0')).node.text.characters, 'Annual');
+  assert.equal((await read('0.1')).node.text.characters, 'Revenue is up.');
+  assert.equal((await patch(3, '0', { x: 23, y: 31, width: 400 })).version, 4);
+  card = (await read('0')).node;
+  assert.deepEqual([card.local.x, card.local.y, card.local.width], [23, 31, 400]);
+});
+
+test('FEAT-007 AC-140: a patch refuses changes the layer or the layout cannot take', async () => {
+  const { service, target } = await fixture();
+  const tool = createTools({ service, registry, workingDirectory: { ensure: async () => path.join(base, 'project-a') } }).find((entry) => entry.name === 'artifact_patch');
+  const exec = { agent: { id: 'ses-a' }, signal: new AbortController().signal };
+  const created = await service.create(target, { type: 'design', title: 'Card', content: DESIGN, source: agent });
+  const baseArgs = { id: created.id, baseVersion: 1, targetPath: '0' };
+  for (const extra of [{}, { patch: '<Frame />', changes: { visible: true } }, { changes: { text: 'Bad' } }, { changes: { height: 50 } }, { changes: { x: NaN } }, { changes: { unknown: 1 } }, { changes: {} }]) {
+    await assert.rejects(tool.execute({ ...baseArgs, ...extra }, exec), (error) => error.code === 'artifact/bad-request');
+  }
+  await assert.rejects(tool.execute({ ...baseArgs, targetPath: '0.0', changes: { x: 2 } }, exec), (error) => error.code === 'artifact/bad-request' && /parent layout/.test(error.message));
+  await assert.rejects(
+    service.patchDesign(target, created.id, { baseVersion: 1, targetPath: '0', changes: { opacity: 0.5, visible: 'yes' }, source: editor }),
+    (error) => error.code === 'artifact/bad-request' && /visible/.test(error.message),
+  );
+  assert.equal((await service.read(target, created.id)).manifest.version, 1);
+  assert.equal((await service.readNode(target, created.id, { path: '0' })).node.local.opacity, 1, 'a refused change writes nothing');
+  const nested = await service.create(target, { type: 'design', title: 'Nested', content: NESTED, source: agent });
+  await assert.rejects(tool.execute({ id: nested.id, baseVersion: 1, targetPath: '0.0', changes: { fill: '#123456' } }, exec), (error) => error.code === 'artifact/bad-request');
+  const styled = await service.create(target, { type: 'design', title: 'Styled', content: '<Frame><Text name="Styled">Hello <Span weight={700}>world</Span></Text></Frame>', source: agent });
+  await assert.rejects(tool.execute({ id: styled.id, baseVersion: 1, targetPath: '0.0', changes: { text: 'Other' } }, exec), (error) => error.code === 'artifact/bad-request' && /styled/.test(error.message));
+  const linked = await service.create(target, { type: 'design', title: 'Linked', content: '<Component name="Badge" w={60} h={24} /><Instance of="Badge" x={80} />', source: agent });
+  await assert.rejects(tool.execute({ id: linked.id, baseVersion: 1, targetPath: '0', changes: { visible: false } }, exec), (error) => error.code === 'artifact/design-instances');
+  for (const item of [nested, styled, linked]) assert.equal((await service.read(target, item.id)).manifest.version, 1);
+});
