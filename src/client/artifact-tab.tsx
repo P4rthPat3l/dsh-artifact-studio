@@ -28,6 +28,7 @@ import type { CanvasSnapshot, DesignCanvasHandle, SelectedLayer } from './canvas
 import { MAX_ZOOM, MIN_ZOOM } from './canvas/zoom.js';
 import { DesignCanvasView } from './design-canvas-view.jsx';
 import { DesignInspector, layerGlyph, layerTypeLabel } from './design-inspector.jsx';
+import { hasLinkedLayers } from './design-guard.js';
 import type { InspectorTab } from './design-inspector.jsx';
 import { DesignView } from './design-view.jsx';
 import { DocView } from './doc-view.jsx';
@@ -340,6 +341,15 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
       setInspectorOpen(false);
     }
   }, [showingOldVersion, mode]);
+
+  // The engine's JSX writer turns an instance or component set into a plain
+  // frame, so a canvas save would detach it. Edit stays on the source instead.
+  const linkedLayers = hasLinkedLayers(payload?.designInfo?.types) || canvasSnapshot?.hasLinkedLayers === true;
+  useEffect(() => {
+    if (mode !== 'edit' || !linkedLayers) return;
+    setMode('view');
+    setInspectorOpen(false);
+  }, [mode, linkedLayers]);
 
   const loaded = payload !== null;
   /* Measured at open time as well as on resize: a missed observer callback must not leave a modal drawer non-modal. */
@@ -752,7 +762,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               options={type === 'design'
                 ? [
                     { value: 'view', label: t('canvas.viewMode') },
-                    { value: 'edit', label: t('canvas.editMode'), disabled: readOnly, title: readOnly ? t('canvas.editOldVersion') : undefined },
+                    { value: 'edit', label: t('canvas.editMode'), disabled: readOnly || linkedLayers, title: readOnly ? t('canvas.editOldVersion') : linkedLayers ? t('canvas.editInstances') : undefined },
                     { value: 'source', label: t('tab.source') },
                   ]
                 : [{ value: 'view', label: t('tab.preview') }, { value: 'source', label: t('tab.source') }]}

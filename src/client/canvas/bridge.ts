@@ -1,13 +1,27 @@
 import { defineComponent, onScopeDispose, watch } from 'vue';
 import type { Component } from 'vue';
-import { useAppearance, useLayerTree, usePosition, useTypography } from '@open-pencil/vue';
-import type { Fill, SceneNode, Stroke } from '@open-pencil/scene-graph';
+import { useAppearance, useEffectsControls, useLayerTree, usePosition, useTypography } from '@open-pencil/vue';
+import type { Effect, Fill, SceneNode, Stroke } from '@open-pencil/scene-graph';
 import { designNotes } from '../../design-notes.js';
 import type { Editor } from '@open-pencil/core/editor';
+import {
+  applyEffectPatch,
+  applyPaintPatch,
+  cornerValues,
+  defaultEffect,
+  defaultPaint,
+  effectRow,
+  isStrokePaint,
+  paintRow,
+  strokeRow,
+} from './appearance.js';
+import type { CornerValues, EffectPatch, EffectViewType, PaintKind, PaintPatch } from './appearance.js';
 import type {
+  BlendModeValue,
   CanvasProperties,
   CanvasSnapshot,
   CanvasTool,
+  CornerKey,
   LayerRowView,
   PropertyKey,
   SelectedLayer,
@@ -20,7 +34,7 @@ export type SelectionMode = 'replace' | 'add' | 'range';
 export const EMPTY_SNAPSHOT: CanvasSnapshot = {
   selection: [],
   rows: [],
-  properties: { ids: [], name: null, type: null, fill: null, stroke: null, x: null, y: null, width: null, height: null, rotation: null, radius: null, opacity: null, visible: null, text: null },
+  properties: { ids: [], name: null, type: null, fill: null, stroke: null, fills: null, strokes: null, effects: null, corners: null, blendMode: null, x: null, y: null, width: null, height: null, rotation: null, radius: null, opacity: null, visible: null, text: null },
   isText: false,
   canUndo: false,
   canRedo: false,
@@ -29,6 +43,7 @@ export const EMPTY_SNAPSHOT: CanvasSnapshot = {
   notes: [],
   tool: 'select',
   fit: true,
+  hasLinkedLayers: false,
 };
 
 /**
@@ -74,6 +89,82 @@ function sharedHex(nodes: SceneNode[], kind: 'fills' | 'strokes'): string | null
   }
   return value;
 }
+
+/**
+ * One corner's value across the selection, or null when the layers disagree.
+ * @param nodes the selected layers.
+ * @param key the corner.
+ * @returns the shared radius or null.
+ */
+function sharedCorner(nodes: readonly SceneNode[], key: CornerKey): number | null {
+  let value: number | null = null;
+  let first = true;
+  for (const node of nodes) {
+    const next = cornerValues(node)[key];
+    if (first) {
+      value = next;
+      first = false;
+    } else if (next !== value) {
+      return null;
+    }
+  }
+  return value;
+}
+
+/**
+ * The four corner radii across the selection.
+ * @param nodes the selected layers.
+ * @returns the corners, or null when the selection is empty.
+ */
+function sharedCorners(nodes: readonly SceneNode[]): CornerValues | null {
+  if (nodes.length === 0) return null;
+  return {
+    topLeft: sharedCorner(nodes, 'topLeft'),
+    topRight: sharedCorner(nodes, 'topRight'),
+    bottomRight: sharedCorner(nodes, 'bottomRight'),
+    bottomLeft: sharedCorner(nodes, 'bottomLeft'),
+  };
+}
+
+/**
+ * The blend mode across the selection.
+ * @param nodes the selected layers.
+ * @returns the shared mode, or null when they disagree.
+ */
+function sharedBlend(nodes: readonly SceneNode[]): BlendModeValue | null {
+  let value: BlendModeValue | null = null;
+  let first = true;
+  for (const node of nodes) {
+    const next = node.blendMode;
+    if (first) {
+      value = next;
+      first = false;
+    } else if (next !== value) {
+      return null;
+    }
+  }
+  return value;
+}
+
+/**
+ * The uniform radius a corner set shows, or null when the corners differ.
+ * @param corners the corner values.
+ * @returns the shared radius or null.
+ */
+function sharedRadius(corners: CornerValues | null): number | null {
+  if (corners === null) return null;
+  const { topLeft, topRight, bottomRight, bottomLeft } = corners;
+  if (topLeft === null || topLeft !== topRight || topLeft !== bottomRight || topLeft !== bottomLeft) return null;
+  return topLeft;
+}
+
+/** The engine field each corner edits. */
+const CORNER_FIELDS: Record<CornerKey, 'topLeftRadius' | 'topRightRadius' | 'bottomRightRadius' | 'bottomLeftRadius'> = {
+  topLeft: 'topLeftRadius',
+  topRight: 'topRightRadius',
+  bottomRight: 'bottomRightRadius',
+  bottomLeft: 'bottomLeftRadius',
+};
 
 /**
  * The paint lists that recolor each selected layer's first solid paint.
@@ -125,6 +216,15 @@ export interface CanvasBridge {
   changeOrder(change: 'forward' | 'backward'): void;
   alignSelection(axis: 'horizontal' | 'vertical', align: 'min' | 'center' | 'max'): void;
   setColor(kind: 'fill' | 'stroke', hex: string, commit: boolean): void;
+  addPaint(kind: PaintKind, color?: string): void;
+  removePaint(kind: PaintKind, index: number): void;
+  setPaint(kind: PaintKind, index: number, patch: PaintPatch, commit: boolean): void;
+  addEffect(type: EffectViewType): void;
+  removeEffect(index: number): void;
+  setEffect(index: number, patch: EffectPatch, commit: boolean): void;
+  previewCorner(corner: CornerKey, value: number): void;
+  commitCorner(corner: CornerKey, value: number, previous: number): void;
+  setBlendMode(mode: BlendModeValue): void;
   preview(prop: PropertyKey, value: number): void;
   commit(prop: PropertyKey, value: number, previous: number): void;
   setFamily(family: string): void;
@@ -140,9 +240,10 @@ export interface CanvasBridge {
  * @param editor the mounted editor.
  * @param toolFor the panel tool the editor is showing.
  * @param isFit whether the last zoom action was a fit.
+ * @param isLinked whether the page holds a linked layer the JSX writer would flatten.
  * @returns the bridge, whose component must render inside LayerTreeRoot.
  */
-export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => CanvasTool, isFit: () => boolean): CanvasBridge {
+export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => CanvasTool, isFit: () => boolean, isLinked: () => boolean): CanvasBridge {
   const listeners = new Set<(snapshot: CanvasSnapshot) => void>();
   let current = EMPTY_SNAPSHOT;
   let scheduled = false;
@@ -152,6 +253,7 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
     position: ReturnType<typeof usePosition>;
     appearance: ReturnType<typeof useAppearance>;
     typography: ReturnType<typeof useTypography>;
+    effects: ReturnType<typeof useEffectsControls>;
   } | null = null;
 
   const build = (): CanvasSnapshot => {
@@ -176,18 +278,25 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       selected: tree.selectedIds.value.has(row.node.id),
     }));
     const primary = position.node.value ?? position.nodes.value[0];
+    const singleNode = nodes.length === 1 ? nodes[0] : undefined;
+    const corners = appearance.hasCornerRadius.value ? sharedCorners(nodes) : null;
     const properties: CanvasProperties = {
       ids: [...position.ids.value],
       name: primary?.name ?? null,
       type: primary?.type ?? null,
       fill: nodes.length === 0 ? null : sharedHex(nodes, 'fills'),
       stroke: nodes.length === 0 ? null : sharedHex(nodes, 'strokes'),
+      fills: singleNode === undefined ? null : singleNode.fills.map((paint) => paintRow(paint, singleNode.width, singleNode.height)),
+      strokes: singleNode === undefined ? null : singleNode.strokes.map((paint) => strokeRow(paint, singleNode.width, singleNode.height)),
+      effects: singleNode === undefined ? null : singleNode.effects.map(effectRow),
+      corners,
+      blendMode: sharedBlend(nodes),
       x: numberOrNull(position.prop('x').value),
       y: numberOrNull(position.prop('y').value),
       width: numberOrNull(position.prop('width').value),
       height: numberOrNull(position.prop('height').value),
       rotation: numberOrNull(position.prop('rotation').value),
-      radius: numberOrNull(appearance.cornerRadiusValue.value),
+      radius: sharedRadius(corners),
       opacity: numberOrNull(appearance.opacityPercent.value),
       visible: appearance.visibilityState.value === 'mixed' ? null : appearance.visibilityState.value === 'visible',
       text: typography.node.value?.type === 'TEXT'
@@ -207,6 +316,7 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       notes: page === undefined ? [] : designNotes(editor.graph, page),
       tool: toolFor(editor.state.activeTool),
       fit: isFit(),
+      hasLinkedLayers: isLinked(),
     };
   };
 
@@ -226,6 +336,12 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
 
   /** The paints each selected layer had before a color preview began. */
   const colorPaints = {
+    fill: new Map<string, Fill[]>(),
+    stroke: new Map<string, Stroke[]>(),
+  };
+
+  /** The paints each selected layer had before one paint preview began. */
+  const paintBefore = {
     fill: new Map<string, Fill[]>(),
     stroke: new Map<string, Stroke[]>(),
   };
@@ -289,7 +405,8 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       const position = usePosition();
       const appearance = useAppearance();
       const typography = useTypography();
-      mounted = { tree, position, appearance, typography };
+      const effects = useEffectsControls();
+      mounted = { tree, position, appearance, typography, effects };
       const stopWatch = watch(
         () => [
           tree.treeVersion.value,
@@ -302,6 +419,7 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
           position.prop('rotation').value,
           appearance.opacityPercent.value,
           appearance.cornerRadiusValue.value,
+          appearance.blendModeValue.value,
           appearance.visibilityState.value,
           typography.fontFamily.value,
           typography.fontWeight.value,
@@ -373,6 +491,144 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       const changes = paintChanges(kind, hex, ids, editor);
       if (changes.size === 0) return;
       applyColor(kind, changes, commit);
+    },
+    addPaint(kind, color) {
+      const ids = [...editor.state.selectedIds];
+      if (ids.length === 0) return;
+      const label = kind === 'fill' ? 'Add fill' : 'Add stroke';
+      editor.undo.runBatch(label, () => {
+        for (const id of ids) {
+          const node = editor.graph.getNode(id);
+          if (node === undefined) continue;
+          if (kind === 'fill') {
+            editor.updateNodeWithUndo(id, { fills: [...node.fills, defaultPaint('fill', color)] }, label);
+            continue;
+          }
+          const stroke = defaultPaint('stroke', color);
+          if (!isStrokePaint(stroke)) continue;
+          editor.updateNodeWithUndo(id, { strokes: [...node.strokes, stroke] }, label);
+        }
+      });
+    },
+    removePaint(kind, index) {
+      const ids = [...editor.state.selectedIds];
+      if (ids.length === 0) return;
+      const label = kind === 'fill' ? 'Remove fill' : 'Remove stroke';
+      editor.undo.runBatch(label, () => {
+        for (const id of ids) {
+          const node = editor.graph.getNode(id);
+          if (node === undefined) continue;
+          if (kind === 'fill') editor.updateNodeWithUndo(id, { fills: node.fills.filter((_, current) => current !== index) }, label);
+          else editor.updateNodeWithUndo(id, { strokes: node.strokes.filter((_, current) => current !== index) }, label);
+        }
+      });
+    },
+    setPaint(kind, index, patch, commit) {
+      const ids = [...editor.state.selectedIds];
+      if (ids.length === 0) return;
+      const label = kind === 'fill' ? 'Change fill' : 'Change stroke';
+      if (!commit) {
+        for (const id of ids) {
+          const node = editor.graph.getNode(id);
+          if (node === undefined) continue;
+          if (kind === 'fill') {
+            const list = node.fills;
+            const current = list[index];
+            if (current === undefined) continue;
+            if (!paintBefore.fill.has(id)) paintBefore.fill.set(id, list);
+            const next = [...list];
+            next[index] = applyPaintPatch(current, patch, node.width, node.height);
+            editor.updateNode(id, { fills: next });
+            continue;
+          }
+          const list = node.strokes;
+          const current = list[index];
+          if (current === undefined) continue;
+          if (!paintBefore.stroke.has(id)) paintBefore.stroke.set(id, list);
+          const next = [...list];
+          const changed = applyPaintPatch(current, patch, node.width, node.height);
+          if (!isStrokePaint(changed)) continue;
+          next[index] = changed;
+          editor.updateNode(id, { strokes: next });
+        }
+        return;
+      }
+      const before = kind === 'fill' ? paintBefore.fill : paintBefore.stroke;
+      if (before.size === 0) {
+        editor.undo.runBatch(label, () => {
+          for (const id of ids) {
+            const node = editor.graph.getNode(id);
+            if (node === undefined) continue;
+            if (kind === 'fill') {
+              const list = node.fills;
+              const current = list[index];
+              if (current === undefined) continue;
+              const next = [...list];
+              next[index] = applyPaintPatch(current, patch, node.width, node.height);
+              editor.updateNodeWithUndo(id, { fills: next }, label);
+              continue;
+            }
+            const list = node.strokes;
+            const current = list[index];
+            if (current === undefined) continue;
+            const next = [...list];
+            const changed = applyPaintPatch(current, patch, node.width, node.height);
+            if (!isStrokePaint(changed)) continue;
+            next[index] = changed;
+            editor.updateNodeWithUndo(id, { strokes: next }, label);
+          }
+        });
+        return;
+      }
+      editor.undo.runBatch(label, () => {
+        if (kind === 'fill') {
+          for (const [id, previous] of paintBefore.fill) editor.commitNodeUpdate(id, { fills: previous }, label);
+          paintBefore.fill.clear();
+          return;
+        }
+        for (const [id, previous] of paintBefore.stroke) editor.commitNodeUpdate(id, { strokes: previous }, label);
+        paintBefore.stroke.clear();
+      });
+    },
+    addEffect(type) {
+      const ids = [...editor.state.selectedIds];
+      if (ids.length === 0) return;
+      const effect = defaultEffect(type);
+      editor.undo.runBatch('Add effect', () => {
+        for (const id of ids) {
+          const node = editor.graph.getNode(id);
+          if (node === undefined) continue;
+          editor.updateNodeWithUndo(id, { effects: [...node.effects, effect] }, 'Add effect');
+        }
+      });
+    },
+    removeEffect(index) {
+      const ids = [...editor.state.selectedIds];
+      if (ids.length === 0) return;
+      editor.undo.runBatch('Remove effect', () => {
+        for (const id of ids) {
+          const node = editor.graph.getNode(id);
+          if (node === undefined) continue;
+          editor.updateNodeWithUndo(id, { effects: node.effects.filter((_, current) => current !== index) }, 'Remove effect');
+        }
+      });
+    },
+    setEffect(index, patch, commit) {
+      if (mounted === null) return;
+      const current = editor.getSelectedNodes()[0]?.effects[index];
+      if (current === undefined) return;
+      const next: Effect = applyEffectPatch(current, patch);
+      if (commit) mounted.effects.commitEffect(index, next);
+      else mounted.effects.scrubEffect(index, next);
+    },
+    previewCorner(corner, value) {
+      mounted?.appearance.updateCornerProp(CORNER_FIELDS[corner], value);
+    },
+    commitCorner(corner, value, previous) {
+      mounted?.appearance.commitCornerProp(CORNER_FIELDS[corner], value, previous);
+    },
+    setBlendMode(mode) {
+      mounted?.appearance.setBlendMode(mode);
     },
     preview(prop, value) {
       if (mounted === null) return;

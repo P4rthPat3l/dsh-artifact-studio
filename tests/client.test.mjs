@@ -27,7 +27,7 @@ function emptyCanvasSnapshot() {
   return {
     selection: [],
     rows: [],
-    properties: { ids: [], name: null, type: null, x: null, y: null, width: null, height: null, rotation: null, radius: null, opacity: null, visible: null, text: null },
+    properties: { ids: [], name: null, type: null, fill: null, stroke: null, fills: null, strokes: null, effects: null, corners: null, blendMode: null, x: null, y: null, width: null, height: null, rotation: null, radius: null, opacity: null, visible: null, text: null },
     isText: false,
     canUndo: false,
     canRedo: false,
@@ -36,6 +36,7 @@ function emptyCanvasSnapshot() {
     notes: [],
     tool: 'select',
     fit: true,
+    hasLinkedLayers: false,
   };
 }
 
@@ -2604,6 +2605,40 @@ test('FEAT-007 AC-057: an old version opens in View only', async () => {
     assert.equal(edit.disabled, true, 'Edit is offered for an old version');
     assert.equal(byLabel(view, 'canvas.inspector'), null, 'the inspector toggle is offered for an old version');
     assert.match(view.container.textContent, /tab\.viewingOld/);
+  } finally { await view.unmount(); }
+});
+
+test('FEAT-007 AC-136: a design with linked components does not open Edit', async () => {
+  const host = fakeHost();
+  const id = 'art_ws_canvas13601';
+  host.state.artifacts.set(id, {
+    manifest: host.manifest(id, 'design', 'Card', 1),
+    content: DESIGN_SOURCE,
+    designInfo: { ...DESIGN_INFO, types: { ...DESIGN_INFO.types, INSTANCE: 1 } },
+  });
+  canvasDispatch.enabled = true;
+  const { ctx, records } = stubContext(host);
+  plugin.apply(ctx);
+  const tab = slot(records, 'sidebar.right.pane.tab', 'dsh-artifact-studio/artifact');
+  const view = await render(tab.component, tabProps('dsh-resource://artifact/workspace/ws-a/' + id));
+  try {
+    await flushCanvas();
+    const edit = [...view.container.querySelectorAll('.art-segment button')].find(button => button.textContent === 'canvas.editMode');
+    assert.equal(edit.disabled, true, 'Edit is offered for a linked-component design');
+    assert.equal(canvasDispatch.mounts[0].options.mode, 'view');
+  } finally { await view.unmount(); }
+});
+
+test('FEAT-007 AC-136: a linked layer found while editing leaves Edit', async () => {
+  const { view } = await canvasFixture('13602');
+  try {
+    const handle = canvasDispatch.mounts[0];
+    await openEdit(view);
+    assert.equal(handle.mode, 'edit');
+    await act(async () => { handle.emit({ ...handle.snapshot, hasLinkedLayers: true }); await settle(40); });
+    assert.equal(handle.mode, 'view', 'the canvas stayed in Edit');
+    const edit = [...view.container.querySelectorAll('.art-segment button')].find(button => button.textContent === 'canvas.editMode');
+    assert.equal(edit.getAttribute('aria-selected'), 'false');
   } finally { await view.unmount(); }
 });
 

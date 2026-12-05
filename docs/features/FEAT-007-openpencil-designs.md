@@ -6,9 +6,9 @@ status: active
 implementation_status: shipped_unverified
 owner: Parth Patel
 created: 2026-11-14
-last_updated: 2026-11-28
+last_updated: 2026-12-05
 last_verified_commit: null
-version: 0.17.0
+version: 0.18.7
 tags:
   - artifacts
   - openpencil
@@ -100,6 +100,8 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 - A fixed asset route for the engine's CanvasKit WebAssembly, the bundled fonts, and the bundled icon set.
 - A View-first canvas: the saved mockup opens in View with no toolbar, a floating zoom dock, and click selection. Edit adds select, hand, frame, and text tools, undo, redo, and the inspector.
 - A React inspector in the tab's right drawer, shared with History, with a layer tree and a properties panel for the selection. It reads a typed snapshot from the canvas handle and writes only through the handle.
+- A paint, stroke, effect, corner, and blend inspector for one selected layer: fill and stroke lists with solids and gradients, alpha, stops and angle, stroke weight, alignment, dash, cap, and join, drop and inner shadows, four blurs, four corner radii, and the layer blend mode.
+- A linked-layer guard: a design whose summary or mounted graph holds an `INSTANCE` or `COMPONENT_SET` stays in View, because the engine's JSX writer maps both to a plain frame.
 - A layer bar above the dock that turns a selected layer into an Edit with agent request carrying its name, path, and Design JSX.
 - The bundled Material Design Icons set, resolved offline from a local asset, so `<Icon name="mdi:...">` compiles, previews, and draws.
 - Roboto as a second bundled family, loaded from the asset route and available to previews and the canvas.
@@ -107,7 +109,7 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 
 ### Excluded
 
-- Fills, strokes, effects, component authoring, variables, and page navigation in the properties panel. The panel covers geometry, appearance, and basic text properties.
+- Component authoring, variables, page navigation, image fills, and masks in the properties panel. The panel covers geometry, appearance, basic text properties, and paint, stroke, effect, and corner editing.
 - Icon sets other than Material Design Icons, and network icon search. The picker is not in the canvas; the agent authors `mdi:` names.
 - Font families other than Inter, Noto Naskh Arabic, and Roboto. Families outside that set still warn and substitute.
 - Editing a saved version in place. An old version opens in the canvas in View, with no Edit, inspector, or Save.
@@ -172,6 +174,7 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 | Canvas unavailable | The chunk, CanvasKit, or WebGL fails | The PNG preview stays visible with an error bar and Retry; the source editor still works |
 | Select and ask | The user clicks a layer and presses Edit with agent | The tab saves first; the composer receives the layer name, path, and JSX, shortened at 4,000 characters |
 | Inspect and edit a layer | The user opens Edit and uses the inspector | Layers select, expand, hide, lock, and rename; Properties previews a number and commits once; Save stays explicit |
+| Linked components | The saved design holds an `INSTANCE` or a `COMPONENT_SET` | Edit stays off and names the source as the editor; the canvas stays in View |
 | View an old version | The user opens version 1 of 3 | The mounted canvas replaces its graph with that version and stays in View; Edit, the inspector, and Save stay unavailable |
 | Delete | The user deletes the artifact | It moves to trash with the rest of its directory |
 
@@ -564,17 +567,26 @@ Status: **Inferred** (implemented, uncommitted)
 `client.canvas.js` is loaded with the existing module loader. It is a 779-byte CommonJS chunk whose only job is to import the engine module and forward the mount call. The engine itself is `assets/canvas.engine.js`, an ES module, because the engine's layout library uses top-level await and the CommonJS module loader cannot evaluate it.
 
 ```ts
-type CanvasTool = 'select' | 'hand' | 'frame' | 'text';
+type CanvasTool = 'select' | 'hand' | 'frame' | 'text' | 'rectangle' | 'ellipse' | 'line' | 'polygon' | 'star' | 'pen' | 'pencil';
 type CanvasMode = 'view' | 'edit';
 type SelectionMode = 'replace' | 'add' | 'range';
 type PropertyKey = 'x' | 'y' | 'width' | 'height' | 'rotation' | 'radius' | 'opacity' | 'fontSize';
+type CornerKey = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft';
 
 interface SelectedLayer { id: string; name: string; type: string; parentName: string }
 interface LayerRowView { id: string; name: string; type: string; level: number; hasChildren: boolean; expanded: boolean; visible: boolean; locked: boolean; selected: boolean }
+interface PaintRow { type: 'SOLID' | 'GRADIENT_LINEAR' | 'GRADIENT_RADIAL' | 'OTHER'; color: string; alpha: number; visible: boolean; stops: { color: string; alpha: number; position: number }[] | null; angle: number | null }
+interface StrokeRow extends PaintRow { weight: number; align: 'INSIDE' | 'CENTER' | 'OUTSIDE'; cap: 'NONE' | 'ROUND' | 'SQUARE'; join: 'MITER' | 'BEVEL' | 'ROUND'; dash: 'solid' | 'dashed' | 'dotted' }
+interface EffectRow { type: 'DROP_SHADOW' | 'INNER_SHADOW' | 'LAYER_BLUR' | 'BACKGROUND_BLUR' | 'FOREGROUND_BLUR'; color: string; alpha: number; x: number; y: number; blur: number; spread: number; visible: boolean }
+interface CornerValues { topLeft: number | null; topRight: number | null; bottomRight: number | null; bottomLeft: number | null }
 interface CanvasProperties {
   ids: string[];
   name: string | null;
   type: string | null;
+  fill: string | null; stroke: string | null;
+  fills: PaintRow[] | null; strokes: StrokeRow[] | null;
+  effects: EffectRow[] | null; corners: CornerValues | null;
+  blendMode: string | null;
   x: number | null; y: number | null; width: number | null; height: number | null;
   rotation: number | null; radius: number | null; opacity: number | null;
   visible: boolean | null;
@@ -590,6 +602,7 @@ interface CanvasSnapshot {
   zoom: number;
   tool: CanvasTool;
   fit: boolean;
+  hasLinkedLayers: boolean;
 }
 interface LayerQuote { name: string; path: string; type: string; parentName: string; jsx: string }
 
@@ -601,6 +614,16 @@ interface DesignCanvasOptions {
   onSave(): void;
   onFailure?(message: string): void;
   t(key: string): string;
+}
+
+interface PaintPatch {
+  type?: PaintRow['type']; color?: string; alpha?: number; visible?: boolean;
+  stops?: PaintRow['stops']; angle?: number;
+  weight?: number; align?: StrokeRow['align']; cap?: StrokeRow['cap']; join?: StrokeRow['join']; dash?: StrokeRow['dash'];
+}
+interface EffectPatch {
+  type?: EffectRow['type']; color?: string; alpha?: number;
+  x?: number; y?: number; blur?: number; spread?: number; visible?: boolean;
 }
 
 interface DesignCanvasHandle {
@@ -620,6 +643,16 @@ interface DesignCanvasHandle {
   toggleLock(id: string): void;
   rename(id: string, name: string): void;
   setVisible(visible: boolean): void;
+  setColor(kind: 'fill' | 'stroke', hex: string, commit: boolean): void;
+  addPaint(kind: 'fill' | 'stroke', color?: string): void;
+  removePaint(kind: 'fill' | 'stroke', index: number): void;
+  setPaint(kind: 'fill' | 'stroke', index: number, patch: PaintPatch, commit: boolean): void;
+  addEffect(type: EffectRow['type']): void;
+  removeEffect(index: number): void;
+  setEffect(index: number, patch: EffectPatch, commit: boolean): void;
+  previewCorner(corner: CornerKey, value: number): void;
+  commitCorner(corner: CornerKey, value: number, previous: number): void;
+  setBlendMode(mode: string): void;
   preview(prop: PropertyKey, value: number): void;
   commit(prop: PropertyKey, value: number, previous: number): void;
   setFamily(family: string): void;
@@ -632,6 +665,8 @@ declare function mountDesignCanvas(options: DesignCanvasOptions): Promise<Design
 ```
 
 The engine waits for CanvasKit before it mounts, compiles the source, creates the editor, and reports ready by resolving the promise. A mount failure rejects; the tab keeps the PNG and shows the retry bar. The engine serializes an edited page with `selectionToJSX(page.childIds, graph)` from `@open-pencil/design-jsx` on every settled history entry. It never writes; `onChange` hands the text to the tab's draft and `onSave` asks the tab to save. External revisions arrive through `setSource`, which recompiles and replaces the graph.
+
+A paint, effect, corner, or blend edit goes through the handle's appearance methods. The bridge hands the inspector one row per paint or effect and takes an index-based patch back, so a list keeps its other paints and their order; the canvas-side conversion keeps an unsupported paint intact when only its alpha or visibility changes and keeps a gradient's transform when only its stops change. A paint edit previews without history and commits one undo entry, like the other properties. The snapshot also carries `hasLinkedLayers`, which the tab uses to keep Edit off: the engine's JSX writer maps `INSTANCE` and `COMPONENT_SET` to `Frame`.
 
 A hidden Vue component inside `LayerTreeRoot` reads the SDK's composables and fills `src/client/canvas/bridge.ts`. The bridge builds a plain snapshot on every settled change and hands out the mutation methods above. Snapshot fields are either a value or null when the selected layers disagree. `quoteSelection` walks the graph for the node's path and serializes only that node. In View the engine's own input is disabled and the surface keeps click selection, wheel pan and zoom, and pointer panning: a left press starts a pan anywhere, including on a frame, and a release without movement selects the layer under the press, so no gesture can change the document and a drag never selects the frame it started on.
 
@@ -723,10 +758,12 @@ A preview is keyed by the sha256 of the source. The current version's cache is r
 | BR-041 | Inferred | The in-panel canvas shows the same notes as pins in View only. The pins use the note's page box and the editor viewport, keep a 12 px minimum screen target, and the card is screen-space and clamped to the pane. Every viewport change refreshes the pins, including wheel panning, the dock zoom, and the View drag and middle-button pan, which move the view through the editor's pan action rather than writing its state. Edit hides the layer so a pin never takes a click meant for the design. The notes come from the same extraction as the static HTML export, and the card is chrome styled from the Harness tokens | `src/design-notes.ts`, `src/client/canvas/bridge.ts`, `src/client/design-note-layer.tsx`, `src/client/note-layer.ts`, `src/client/design-canvas-view.tsx` | AC-090 |
 | BR-042 | Inferred | The static HTML export serves a phone reader through a note list. At 720 px or a coarse pointer the pins and the hover hint are hidden and a counted Notes button opens a sheet of one row per distinct note, and a repeated note opens its first pin; a row centers its layer on the board at 0.6 zoom or the fitted zoom, whichever is larger, and opens the card as a bottom sheet. The close buttons are 40 by 40 there. The page stays one self-contained file, and a wide fine-pointer screen keeps the pins and hover card | `src/host/lib/svg-viewer.ts`, `worker/page-model.ts` | AC-091, AC-SVG-014 |
 | BR-043 | Inferred | A `Text` wraps only at a width it is given. The mockup brief requires `w="fill"` or a numeric `w` on every paragraph inside a frame, and the worker warns when an auto-width text is drawn as one line wider than its box, because OpenPencil 0.16.0 lays such text out at the parent's width while its paint draws one line. Remove the warning when the engine paints the box it measured | `src/host/lib/brief.ts`, `src/host/worker/design-worker.ts` | AC-134 |
+| BR-044 | Inferred | A design whose summary holds an `INSTANCE` or `COMPONENT_SET`, or whose mounted canvas finds one, does not open Edit. The engine's JSX writer maps both to a plain frame, so a canvas save would detach the link; the tab disables Edit, names the source as the editor, and returns to View if a linked layer appears after an external write | `src/client/artifact-tab.tsx`, `src/client/design-guard.ts`, `src/client/canvas/entry.ts` | AC-136 |
+| BR-045 | Inferred | The appearance inspector edits paint lists, effects, corners, and blend through the canvas handle. A paint patch changes one paint at a time, so several fills and strokes survive; an unsupported paint keeps its type and fields when only its alpha or visibility changes; a gradient keeps its transform when only its stops change; one control edit is one undo entry; a multi-selection keeps the bulk fill and stroke color | `src/client/design-appearance.tsx`, `src/client/canvas/appearance.ts`, `src/client/canvas/bridge.ts` | AC-135 |
 
 ## 15. Acceptance Criteria and Cases
 
-Status: AC-001 to AC-042 are implemented and covered by host, engine, route, and client tests. AC-043 to AC-065 are implemented and covered by client tests named `FEAT-007 AC-0nn`. AC-066 is the wheel zoom step, measured in a browser run of the built engine chunk. AC-067 and AC-068 are covered by `tests/package.test.mjs` and `tests/host.test.mjs`. AC-069 is covered by `tests/canvas.test.mjs` and `tests/client.test.mjs`, and a live Chrome pass exported a 420x120 frame at 420x120 and an 180x320 frame as an 180-wide SVG. Their status is **Inferred** until a live pass records them. AC-070 to AC-082 are covered by `tests/design.test.mjs`, `tests/canvas.test.mjs`, and `tests/client.test.mjs`; the desktop live pass is pending. AC-086 is the View drag, checked in the exported viewer's browser run and a live GUI pass. AC-087 and AC-088 are covered by `tests/design.test.mjs`, `tests/canvas.test.mjs`, and the viewer's browser check in `tests/svg-viewer-browser.mjs`. AC-089 is covered by `tests/design-notes.test.mjs` and `tests/svg-viewer.test.mjs`; the hover, click, and Escape path was checked in Chromium on the saved board, and the existing viewer browser check still passes. AC-090 is covered by `tests/note-layer.test.mjs` and `tests/note-browser.mjs`, plus a live GUI pass in Chromium on version 21; the heavy client suite is pending on Parth's machine. AC-091 is covered by `tests/svg-viewer.test.mjs` and Chromium passes at a 390x844 phone and a 1440x900 desktop. AC-134 is a layout warning covered by `tests/design.test.mjs`; its targeted run passed, and the engine paint gap it reports is noted in BR-043.
+Status: AC-001 to AC-042 are implemented and covered by host, engine, route, and client tests. AC-043 to AC-065 are implemented and covered by client tests named `FEAT-007 AC-0nn`. AC-066 is the wheel zoom step, measured in a browser run of the built engine chunk. AC-067 and AC-068 are covered by `tests/package.test.mjs` and `tests/host.test.mjs`. AC-069 is covered by `tests/canvas.test.mjs` and `tests/client.test.mjs`, and a live Chrome pass exported a 420x120 frame at 420x120 and an 180x320 frame as an 180-wide SVG. Their status is **Inferred** until a live pass records them. AC-070 to AC-082 are covered by `tests/design.test.mjs`, `tests/canvas.test.mjs`, and `tests/client.test.mjs`; the desktop live pass is pending. AC-086 is the View drag, checked in the exported viewer's browser run and a live GUI pass. AC-087 and AC-088 are covered by `tests/design.test.mjs`, `tests/canvas.test.mjs`, and the viewer's browser check in `tests/svg-viewer-browser.mjs`. AC-089 is covered by `tests/design-notes.test.mjs` and `tests/svg-viewer.test.mjs`; the hover, click, and Escape path was checked in Chromium on the saved board, and the existing viewer browser check still passes. AC-090 is covered by `tests/note-layer.test.mjs` and `tests/note-browser.mjs`, plus a live GUI pass in Chromium on version 21; the heavy client suite is pending on Parth's machine. AC-091 is covered by `tests/svg-viewer.test.mjs` and Chromium passes at a 390x844 phone and a 1440x900 desktop. AC-134 is a layout warning covered by `tests/design.test.mjs`; its targeted run passed, and the engine paint gap it reports is noted in BR-043. AC-135 is covered by `tests/design-appearance.test.mjs` for the conversions and by a live GUI pass on 2026-12-05 that opened a mockup in Edit, read the fill, stroke, effect, corner, and blend controls, opened a gradient with its stops and angle, added a stroke, and undid it with no page errors; the panel wiring is named in `tests/client.test.mjs` and its heavy run is pending. AC-136 is covered by `tests/design-guard.test.mjs` for the summary predicate and by the same live pass, where a design with one Component and one Instance had Edit disabled with the linked-components title; the return to View from a snapshot is named in `tests/client.test.mjs` and its heavy run is pending.
 
 ### AC-001: Create a design stores the source and returns a summary
 
@@ -1463,6 +1500,30 @@ The same HTML page serves both, because the choice is a media query and a pointe
 
 The paint path in OpenPencil 0.16.0 resolves an auto-width text to one line while the layout measures it at the parent's width, so the box fits and the older frame check stayed quiet. The brief now requires a width on every paragraph, and the warning closes the gap until the engine is upgraded. Test: `tests/design.test.mjs`.
 
+### AC-135: The appearance inspector edits paints, effects, corners, and blend
+
+**Given** a single selected layer in Edit
+**When** the user opens Properties
+**Then** the fill and stroke lists show every paint, each with its type, color, alpha, and visibility, and a solid paint can become a linear, radial, angular, or diamond gradient with editable stops and a linear angle
+**And** a stroke paint exposes weight, alignment, dash, cap, and join
+**And** the layer can add or remove paints and effects, and a shadow or blur has its color, offset, radius, spread, and visibility
+**And** the four corner fields and the blend select apply to the selection, while a multi-selection keeps the bulk fill and stroke color
+**And** an image or pattern paint keeps its type and fields when its alpha or visibility changes
+**And** one control edit is one undo entry, previews write no history, and Save stays explicit.
+
+Tests: `tests/design-appearance.test.mjs` covers the conversions. A live GUI pass on 2026-12-05 opened the tab in Edit, read a solid fill, a stroke with its weight and alignment, a drop shadow, the four corners, and the blend select, opened a linear gradient with two stops and an angle, added a stroke, and undid it; no page errors. `tests/client.test.mjs` names this AC for the panel wiring and its heavy run is pending.
+
+### AC-136: A linked design does not open Edit
+
+**Given** a saved design whose summary holds an `INSTANCE` or `COMPONENT_SET`, or whose mounted canvas finds one
+**When** the tab shows the mode control
+**Then** Edit is disabled and its title says the mockup uses linked components
+**And** the canvas stays in View
+**And** if a linked layer appears while Edit is open, the tab returns to View and closes the inspector
+**And** the source editor stays available, because it preserves the instance.
+
+The guard exists because `selectionToJSX` maps `INSTANCE` and `COMPONENT_SET` to `Frame`. Tests: `tests/design-guard.test.mjs` covers the summary predicate. The live pass opened a design with one Component and one Instance: Edit was disabled with the linked-components title and View stayed selected. `tests/client.test.mjs` names this AC for the disabled control and the return to View; its heavy run is pending.
+
 ### Mockup authoring benchmark
 
 Run one fresh top-level session at a time in this workspace. Use the `ptc` preset and `ollama/deepseek-v4.1-flash:1017` with Max reasoning. For a before-and-after comparison, run the exact prompt on both builds with the same workspace inputs and model settings. Do not treat the earlier open-ended showcase runs as the control.
@@ -1575,6 +1636,7 @@ Notes: Design JSX is compiled and evaluated by sucrase inside the child, so it i
 - After Phase 7 on 2026-11-14: typecheck clean; 159 tests pass, including 22 new client tests for AC-043 to AC-065. The client tests use the fake canvas handle for modes, dock, layer bar, quote, drawer sharing, Layers and Properties, old versions, failure retry, mockup naming, and gallery covers.
 - A headless Chrome run of the built `assets/canvas.engine.js` exercised the real bridge (not the fake): it mounted in View, listed and expanded rows, selected a text layer, read its quote with path and JSX, previewed and committed a width with one undo entry, undid it, switched tool and mode, fitted, set zoom, and destroyed the mount. The React chrome itself was checked by client tests only; no desktop GUI pass was run for Phase 7.
 - Commands after each phase: `npm run typecheck`, `npm test`, `npm pack --dry-run`, then the packaged install check in §25.
+- On 2026-12-05, `tests/design-appearance.test.mjs` and `tests/design-guard.test.mjs` cover the appearance conversions and the linked-layer predicate as pure units; both pass with typecheck and lint. A live GUI pass through `scripts/dsh-web-check.mjs` opened a mockup in Edit and read the fill, stroke, effect, corner, and blend controls; selecting a linear-gradient rectangle showed two stops, their positions and alphas, and an angle; adding a stroke produced one undo entry and Undo restored the paint list; a second design with one Component and one Instance had Edit disabled with the linked-components title. No page errors. The panel wiring and the disabled Edit control are named in `tests/client.test.mjs` and are pending on this machine.
 - On 2026-12-03, the built client was checked in the running Web GUI through `scripts/dsh-web-check.mjs`: a two-version mockup opened, the current version drew in the canvas, then version 1 from History kept the same canvas with `data-ready=1`, no `img.art-design-image`, Edit disabled, and the zoom dock at 14%. Three Zoom in clicks read 25% and the version bar stayed on version 1, with no console or page errors. The client suite (`tests/client.test.mjs`, including the rewritten AC-022 tests) has not been run on this machine.
 
 ## 21. Performance and Reliability
@@ -1711,6 +1773,26 @@ Completion: the existing design and page tests stay green, the new tests pass, a
 
 Rollback: restore the toolbar branch and `panels.ts` from the previous commit; stored sources are unchanged.
 
+### Phase 8: Appearance inspector and linked-layer guard (done, uncommitted)
+
+Implemented: fill and stroke paint lists with solids, linear and radial gradients, stops, angle, and alpha; stroke weight, alignment, dash, cap, and join; drop and inner shadows, layer, background, and foreground blurs; four corner radii; the 17 blend modes; and Edit disabled for a design holding a linked instance or component set. Typecheck, lint, build, and the two new unit tests pass. The heavy client suite and a live GUI pass are pending.
+
+Objective: stop cosmetic changes from needing an agent round trip, and stop a canvas save from detaching a linked component.
+
+Behavior:
+
+- One selected layer shows a fill list and a stroke list. Each paint has a type, color, alpha, visibility, and a remove control; a gradient adds stops, a position and alpha per stop, and an angle for a linear gradient. A stroke also exposes weight, alignment, dash, cap, and join.
+- Effects add a drop shadow, inner shadow, layer blur, background blur, or foreground blur. A shadow edits its color, offset, radius, spread, and visibility; a blur edits its radius and visibility.
+- Appearance adds the blend mode and four corner fields beside the uniform radius. A multi-selection keeps the bulk fill and stroke color and applies corners and blend across the selection.
+- A paint, effect, or corner edit previews through the handle and commits one undo entry per control.
+- A design whose summary or mounted graph holds an `INSTANCE` or `COMPONENT_SET` does not open Edit; the Edit option is disabled with a title, and a linked layer found while editing returns the tab to View.
+
+Files: `src/client/design-appearance.tsx` (new), `src/client/design-fields.tsx` (new), `src/client/design-guard.ts` (new), `src/client/canvas/appearance.ts` (new), `src/client/canvas/entry.ts`, `src/client/canvas/bridge.ts`, `src/client/design-inspector.tsx`, `src/client/artifact-tab.tsx`, `src/client/styles.ts`, `src/client/locale.ts`, `tests/design-appearance.test.mjs` (new), `tests/design-guard.test.mjs` (new), `tests/client.test.mjs`.
+
+Validation: AC-135 and AC-136; `npm run typecheck`; `npm run lint`; `npm run build`; the two new unit tests; a live GUI pass on 2026-12-05 that read every new control, added a stroke, and undid it with no page errors; the heavy client suite on Parth's machine.
+
+Rollback: revert the commit. Stored sources are unchanged, because the inspector only edits the live graph and Save still writes the engine's serialization.
+
 ## 25. Deployment, Migration, and Rollback
 
 No migration. The new type is additive. Existing artifacts parse unchanged because `ARTIFACT_TYPES` is only extended. Rollback: revert the commit; design directories remain as text artifacts that older builds list as corrupt and skip. If the dependency causes trouble, remove it and the type together. The canvas is additive as well: removing the chunk build and the asset route returns the tab to the PNG preview, and stored sources stay valid.
@@ -1730,6 +1812,7 @@ The plugin installs through the normal profile flow: update the package, run `ds
 | CanvasKit is 7.1 MB | A one-time download per package version | High | Local route with an immutable cache keyed by the package version |
 | A BSD-3 asset enters the package | A license-policy violation if unnoted | Medium | `THIRD_PARTY_NOTICES.md`, a packaging test, and the `AGENTS.md` policy line |
 | Serialization rewrites formatting and comments | A source edited in both views looks normalized | High | Documented in BR-011; the source editor still works |
+| A canvas save detaches linked components | Instance links are lost | Was high; now blocked | Edit stays off for a design with an instance or component set; DEC-020 |
 | An auto-layout child cannot be dragged freely | A drag settles back into the layout | Medium | Expected engine behavior; the skill teaches `flex` |
 | Vue runs inside the React shell | Mount, focus, or teardown bugs | Medium | One mount point, one handle, client tests |
 | WebGL is missing | The canvas cannot draw | Low | PNG fallback with Retry |
@@ -1888,6 +1971,22 @@ An old version opened as a fit-to-width PNG with no zoom, so a large board could
 
 Cost: switching versions recompiles in the browser instead of fetching a cached PNG, and a version picked while the canvas is still loading takes one extra `setSource` once the handle exists.
 
+### DEC-020: Keep linked designs out of the canvas instead of teaching the writer instances
+
+**Status:** Approved on 2026-12-05
+
+`selectionToJSX` maps an `INSTANCE` to a `Frame` and a `COMPONENT_SET` to a `Frame`. A canvas edit followed by Save therefore replaced every linked instance with a plain copy, silently. `artifact_patch` already refuses designs holding instances for the same reason, but the canvas save path did not. The tab now treats a summary with an instance or component set as read-only in the canvas, names the source as the editor, and returns to View if the mounted graph finds one.
+
+Cost: a small text or position edit on a design with linked components must go through the source or the agent. That is deliberate: a flattened instance is worse than a blocked edit. Teach the engine writer to emit instances before relaxing the guard, and add a round-trip test that keeps the instance link.
+
+### DEC-021: Edit paints and effects through a typed paint model
+
+**Status:** Approved on 2026-12-05
+
+The inspector needed fills, strokes, effects, per-corner radii, and blend modes without moving the engine into React. The bridge now hands the inspector rows for paints and effects and takes index-based patches back. The canvas-side `appearance.ts` converts a row to an engine paint, keeps an unsupported paint intact when its alpha or visibility changes, preserves a gradient's transform when only its stops change, and computes a linear gradient transform from a screen angle. A patch edits one paint at a time, so several paints and their order survive. The panel previews through the handle and commits one entry per control, as the other properties do.
+
+Cost: the inspector cannot reorder paints yet, and a paint type it does not draw, such as a pattern or noise fill, shows as "Image or pattern" and can only change alpha or visibility or be removed. The alternative, porting the SDK's Vue controls into the drawer, would bring a second UI stack and its own strings into a React panel.
+
 ## 28. Open Questions
 
 | ID | Question | Owner | Needed by |
@@ -1895,7 +1994,7 @@ Cost: switching versions recompiles in the browser instead of fetching a cached 
 | Q-001 | Should the design type be exposed in a separate optional package to keep the base install small? | Parth | Phase 2 |
 | Q-002 | Should icons come from a bundled set, a host-side fetch, or a user-provided provider? | Parth | Phase 2 |
 
-| Q-007 | Should the properties panel gain fills, strokes, and effects next, or should an icon picker come first? | Parth | Phase 6 |
+| Q-007 | Answered 2026-12-05: the panel gained paints, strokes, effects, corners, and blend first. Icon search stays open in Q-008. | Parth | Phase 6 |
 | Q-008 | Should the canvas offer icon search and placement, or stay agent-authored? | Parth | Phase 6 |
 
 Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for it next), Q-004 (save is explicit; autosave can follow), Q-005 (the canvas replaces the PNG for the current version and for an old version opened from history; the PNG stays only as the loading and failure fallback), Q-006 (select, hand, frame, and text).
@@ -1927,6 +2026,7 @@ Answered on 2026-11-14: Q-003 (the canvas is the main value; the user asked for 
 
 | Version | Date | Change |
 | --- | --- | --- |
+| 0.18.7 | 2026-12-05 | The mockup inspector now edits fills, strokes, effects, corner radii, and the blend mode, so a visual change no longer needs an agent round trip. A paint list accepts solids and linear, radial, angular, or diamond gradients with editable stops and an angle; each paint has its own alpha and visibility, and a layer keeps multiple fills and strokes. A stroke carries weight, alignment, dash, cap, and join. Effects add drop and inner shadows and layer, background, and foreground blurs with their color, offset, radius, and spread. The appearance panel adds the four corners and the 17 blend modes. A design holding a linked instance or component set no longer opens Edit: the engine's JSX writer maps `INSTANCE` and `COMPONENT_SET` to a plain frame, so a canvas save would detach them; Edit stays off and names the source as the editor. Added AC-135, AC-136, BR-044, BR-045, DEC-020, DEC-021, `tests/design-appearance.test.mjs`, and `tests/design-guard.test.mjs`. Typecheck, lint, build, and both new unit tests pass. A live GUI pass opened a mockup in Edit, read the fill, stroke, effect, corner, and blend controls, opened a gradient with its stops and angle, added a stroke, and undid it with no page errors; a design with one Component and one Instance had Edit disabled with the linked-components title. The client suite is pending on Parth's machine. |
 | 0.18.6 | 2026-12-05 | A mockup's note pins drifted off their layers during a View pan: the drag and middle-button pan wrote the editor's pan state directly, so no viewport change reached the note layer and the pins stayed at their old screen positions while the design moved. Both pans now move the view through the editor's `pan` action, so the pins, the dock's fit state, and the canvas update from one event. Wheel zoom and the dock zoom already did this and still keep the pins on their layer. Added `tests/note-browser.mjs`, a real-GUI check of hover, click, Escape, Edit/View, Ctrl+wheel zoom, the drag and middle-button pan, and a dock zoom after panning; the pan assertion fails on the old code at `0.00` instead of `-120.00` and passes now. Typecheck, lint, and build pass. The package version moves to 0.18.6 so the cached canvas asset is refetched. |
 | 0.18.5 | 2026-12-05 | The static HTML export now works on a phone. A fitted board made the note pins a few pixels wide, so at 720 px or a coarse pointer the pins and the hover hint are hidden and a counted Notes button opens a sheet with one row per distinct note, and a repeated note opens its first instance; a row centers its layer on the board and opens the card as a bottom sheet. Both close buttons are 40 by 40 there. A wide screen keeps the pins and hover card unchanged, and the page is still one offline file. Added AC-091, BR-042, and AC-SVG-014. Typecheck, lint, build, and `tests/svg-viewer.test.mjs` pass; Chromium phone and desktop passes saw no page errors. The package version moves to 0.18.5 so the cached canvas asset is refetched. |
 | 0.18.3 | 2026-12-03 | The in-panel canvas now shows the saved notes in View. A pin over each hidden `Note` layer opens one shared card on hover, click, or focus; another pin takes the card over; Escape or the close button closes it; Edit hides the layer so selection is never blocked. The shared `design-notes` extraction and `scene-walk` helpers drive both the canvas and the static HTML export. Added AC-090 and BR-041, and a geometry test. Typecheck, lint, build, `tests/note-layer.test.mjs`, `tests/design-notes.test.mjs`, and `tests/svg-viewer.test.mjs` pass; a live GUI pass opened version 21 with 24 pins, exercised hover, click, Escape, close, Edit, and View, and saw no page errors. The package version moves to 0.18.3 so the immutable-cached canvas engine asset is refetched. |

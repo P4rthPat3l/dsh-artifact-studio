@@ -12,11 +12,15 @@ import { CanvasRoot, LayerTreeRoot, provideEditor } from '@open-pencil/vue';
 import type { DesignNote } from '../../design-notes.js';
 import { aliasUnbundledFamilies } from '../../fonts.js';
 import { bundledIconProvider } from '../../icon-set.js';
+import { descendants } from '../../scene-walk.js';
+import type { CornerValues, EffectPatch, EffectRow, EffectViewType, PaintKind, PaintPatch, PaintRow, StrokeRow } from './appearance.js';
 import { createCanvasBridge } from './bridge.js';
 import type { SelectionMode } from './bridge.js';
 import { renderLayer } from './layer-export.js';
 import { CanvasSurface } from './surface.js';
 import { clampZoom } from './zoom.js';
+
+export type { CornerValues, EffectPatch, EffectRow, EffectViewType, PaintKind, PaintPatch, PaintRow, PaintStop, PaintViewType, StrokeRow } from './appearance.js';
 
 declare const __CANVAS_ASSET_VERSION__: string;
 
@@ -97,6 +101,15 @@ export interface TextProperties {
   fontSize: number;
 }
 
+/** A per-corner radius field. */
+export type CornerKey = 'topLeft' | 'topRight' | 'bottomRight' | 'bottomLeft';
+
+/** The blend modes the inspector offers. */
+export type BlendModeValue =
+  | 'NORMAL' | 'DARKEN' | 'MULTIPLY' | 'COLOR_BURN' | 'LIGHTEN' | 'SCREEN' | 'COLOR_DODGE'
+  | 'OVERLAY' | 'SOFT_LIGHT' | 'HARD_LIGHT' | 'DIFFERENCE' | 'EXCLUSION' | 'HUE' | 'SATURATION'
+  | 'COLOR' | 'LUMINOSITY' | 'PASS_THROUGH';
+
 /** The selection's properties. A null field means the selected layers disagree. */
 export interface CanvasProperties {
   ids: string[];
@@ -104,6 +117,11 @@ export interface CanvasProperties {
   type: string | null;
   fill: string | null;
   stroke: string | null;
+  fills: PaintRow[] | null;
+  strokes: StrokeRow[] | null;
+  effects: EffectRow[] | null;
+  corners: CornerValues | null;
+  blendMode: BlendModeValue | null;
   x: number | null;
   y: number | null;
   width: number | null;
@@ -135,6 +153,8 @@ export interface CanvasSnapshot {
   notes: DesignNote[];
   tool: CanvasTool;
   fit: boolean;
+  /** Whether the page holds a linked instance or component set a canvas save would flatten. */
+  hasLinkedLayers: boolean;
 }
 
 /** One layer exported from the canvas, base64 encoded for a download. */
@@ -188,6 +208,15 @@ export interface DesignCanvasHandle {
   changeOrder(change: 'forward' | 'backward'): void;
   alignSelection(axis: 'horizontal' | 'vertical', align: 'min' | 'center' | 'max'): void;
   setColor(kind: 'fill' | 'stroke', hex: string, commit: boolean): void;
+  addPaint(kind: PaintKind, color?: string): void;
+  removePaint(kind: PaintKind, index: number): void;
+  setPaint(kind: PaintKind, index: number, patch: PaintPatch, commit: boolean): void;
+  addEffect(type: EffectViewType): void;
+  removeEffect(index: number): void;
+  setEffect(index: number, patch: EffectPatch, commit: boolean): void;
+  previewCorner(corner: CornerKey, value: number): void;
+  commitCorner(corner: CornerKey, value: number, previous: number): void;
+  setBlendMode(mode: BlendModeValue): void;
   preview(prop: PropertyKey, value: number): void;
   commit(prop: PropertyKey, value: number, previous: number): void;
   setFamily(family: string): void;
@@ -310,6 +339,17 @@ function layerPath(graph: SceneGraph, id: string, pageId: string): { names: stri
 }
 
 /**
+ * Whether a page holds a linked instance or component set. The engine's JSX
+ * writer maps both to a plain frame, so a canvas save would detach them.
+ * @param graph the scene graph.
+ * @param page the page node.
+ * @returns whether the page has a linked layer.
+ */
+function hasLinkedLayers(graph: SceneGraph, page: SceneNode): boolean {
+  return descendants(graph, page).some((node) => node.type === 'INSTANCE' || node.type === 'COMPONENT_SET');
+}
+
+/**
  * Mount an editable design canvas over the given element. The caller owns the
  * element and the save flow; the canvas reports serialized edits and never writes.
  * @param options the element, source, mode, and callbacks.
@@ -322,6 +362,7 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   await loadExtraFonts();
   let compiled = await compile(options.source);
   await aliasUnbundledFamilies(compiled.graph, compiled.page, readInterFace);
+  let linkedLayers = hasLinkedLayers(compiled.graph, compiled.page);
 
   const editor: Editor = createEditor({
     graph: compiled.graph,
@@ -339,7 +380,7 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   let lastEmitted = options.source;
   let destroyed = false;
 
-  const bridge = createCanvasBridge(editor, (tool) => DOCK_TOOLS[tool] ?? 'select', () => lastFit);
+  const bridge = createCanvasBridge(editor, (tool) => DOCK_TOOLS[tool] ?? 'select', () => lastFit, () => linkedLayers);
 
   const Root = defineComponent({
     setup() {
@@ -388,7 +429,11 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
     }
     bridge.notify();
   });
-  const offGraph = editor.onEditorEvent('graph:replaced', () => bridge.notify());
+  const offGraph = editor.onEditorEvent('graph:replaced', () => {
+    const page = editor.graph.getNode(editor.state.currentPageId);
+    linkedLayers = page !== undefined && hasLinkedLayers(editor.graph, page);
+    bridge.notify();
+  });
 
   const applyMode = (next: CanvasMode): void => {
     if (mode.value === next) return;
@@ -460,6 +505,7 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
           await aliasUnbundledFamilies(next.graph, next.page, readInterFace);
           if (destroyed) return;
           compiled = next;
+          linkedLayers = hasLinkedLayers(next.graph, next.page);
           lastEmitted = source;
           editor.replaceGraph(next.graph);
           editor.zoomToFit();
@@ -540,6 +586,33 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
     },
     setColor(kind, hex, commit): void {
       bridge.setColor(kind, hex, commit);
+    },
+    addPaint(kind, color): void {
+      bridge.addPaint(kind, color);
+    },
+    removePaint(kind, index): void {
+      bridge.removePaint(kind, index);
+    },
+    setPaint(kind, index, patch, commit): void {
+      bridge.setPaint(kind, index, patch, commit);
+    },
+    addEffect(type): void {
+      bridge.addEffect(type);
+    },
+    removeEffect(index): void {
+      bridge.removeEffect(index);
+    },
+    setEffect(index, patch, commit): void {
+      bridge.setEffect(index, patch, commit);
+    },
+    previewCorner(corner, value): void {
+      bridge.previewCorner(corner, value);
+    },
+    commitCorner(corner, value, previous): void {
+      bridge.commitCorner(corner, value, previous);
+    },
+    setBlendMode(mode): void {
+      bridge.setBlendMode(mode);
     },
     preview(prop: PropertyKey, value: number): void {
       bridge.preview(prop, value);

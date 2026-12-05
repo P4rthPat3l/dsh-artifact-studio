@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useState } from 'react';
 import type { KeyboardEvent, ReactNode } from 'react';
 import {
   Button,
@@ -9,9 +9,10 @@ import {
   Tooltip,
 } from '@deepseek-ai/dsh-client-ui-primitives';
 import type { CanvasSnapshot, DesignCanvasHandle, LayerRowView, PropertyKey } from './canvas/entry.js';
-import { COLOR_ROLES } from '../contract.js';
 import type { TokenColors } from '../contract.js';
 import type { Translator } from './harness.js';
+import { BlendField, CornerFields, EffectsSection, PaintsSection } from './design-appearance.js';
+import { NumberField } from './design-fields.js';
 import {
   IconAlignBottom,
   IconAlignCenterX,
@@ -97,99 +98,6 @@ export function layerTypeLabel(t: Translator, type: string): string {
     default:
       return t('layer.type.other');
   }
-}
-
-/** A numeric field that previews while typing and commits once on Enter or blur. */
-function NumberField({ t, label, value, mixed, min, max, step = 1, onPreview, onCommit }: {
-  t: Translator;
-  label: string;
-  value: number | null;
-  mixed: boolean;
-  min?: number;
-  max?: number;
-  step?: number;
-  onPreview(value: number): void;
-  onCommit(value: number, previous: number): void;
-}) {
-  const [draft, setDraft] = useState('');
-  const focused = useRef(false);
-  const previous = useRef(0);
-  const changed = useRef(false);
-  const skipBlur = useRef(false);
-  const shown = value === null ? '' : String(value);
-
-  useEffect(() => {
-    if (!focused.current) setDraft(value === null ? '' : String(value));
-  }, [value]);
-
-  const restore = (): void => setDraft(value === null ? '' : String(value));
-
-  const finish = (): void => {
-    focused.current = false;
-    const next = Number(draft);
-    if (draft.trim() === '' || !Number.isFinite(next)) {
-      restore();
-      if (changed.current) onCommit(previous.current, previous.current);
-      changed.current = false;
-      return;
-    }
-    if (changed.current) onCommit(next, previous.current);
-    changed.current = false;
-  };
-
-  return (
-    <label className="art-inspector-field">
-      <span className="art-inspector-field-label">{label}</span>
-      <Input
-        className="art-inspector-input"
-        aria-label={label}
-        type="number"
-        inputMode="decimal"
-        min={min}
-        max={max}
-        step={step}
-        value={draft}
-        placeholder={mixed ? t('panel.mixed') : shown === '' ? t('panel.mixed') : undefined}
-        onFocus={() => {
-          focused.current = true;
-          previous.current = value ?? 0;
-          changed.current = false;
-          setDraft(value === null ? '' : String(value));
-        }}
-        onChange={(event) => {
-          const text = event.target.value;
-          setDraft(text);
-          const next = Number(text);
-          if (text.trim() !== '' && Number.isFinite(next)) {
-            changed.current = true;
-            onPreview(next);
-          }
-        }}
-        onBlur={() => {
-          if (skipBlur.current) {
-            skipBlur.current = false;
-            focused.current = false;
-            restore();
-            return;
-          }
-          finish();
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            event.currentTarget.blur();
-          } else if (event.key === 'Escape') {
-            event.preventDefault();
-            restore();
-            if (changed.current) onCommit(previous.current, previous.current);
-            changed.current = false;
-            skipBlur.current = true;
-            event.currentTarget.blur();
-          }
-        }}
-      />
-    </label>
-  );
 }
 
 /** The Layers tab: an accessible tree that selects, expands, hides, locks, and renames. */
@@ -346,91 +254,13 @@ function LayersPanel({ t, handle, snapshot }: { t: Translator; handle: DesignCan
   );
 }
 
-/** The hex shape the color inputs accept and show. */
-const HEX_COLOR = /^#[0-9a-f]{6}$/;
-
-/**
- * One fill or stroke color: a picker plus a typed hex entry. The text field
- * previews while typing and commits one final color on blur.
- */
-function ColorField({ t, label, hex, onInput, onCommit }: {
-  t: Translator;
-  label: string;
-  hex: string | null;
-  onInput(hex: string): void;
-  onCommit(hex: string): void;
-}) {
-  const [draft, setDraft] = useState('');
-  const focused = useRef(false);
-  const first = useRef<string | null>(null);
-  const lastInput = useRef<string | null>(null);
-  const shown = hex ?? '';
-  const value = focused.current ? draft : shown;
-  const parse = (text: string): string | null => {
-    const next = text.trim().toLowerCase();
-    return HEX_COLOR.test(next) ? next : null;
-  };
-  useEffect(() => { if (!focused.current) setDraft(''); }, [hex]);
-  return (
-    <label className="art-inspector-field">
-      <span className="art-inspector-field-label">{label}</span>
-      <input
-        type="color"
-        className="art-inspector-color"
-        aria-label={label}
-        value={hex !== null && HEX_COLOR.test(hex) ? hex : '#000000'}
-        disabled={hex === null}
-        onFocus={() => { first.current = hex; }}
-        onInput={(event) => {
-          const next = event.currentTarget.value.toLowerCase();
-          lastInput.current = next;
-          onInput(next);
-        }}
-        onChange={(event) => {
-          const next = event.currentTarget.value.toLowerCase();
-          lastInput.current = next;
-          onCommit(next);
-        }}
-      />
-      <Input
-        className="art-inspector-input"
-        aria-label={label + ' CSS'}
-        type="text"
-        value={value}
-        placeholder={hex === null ? t('panel.mixed') : undefined}
-        onFocus={() => { focused.current = true; first.current = hex; lastInput.current = null; setDraft(''); }}
-        onChange={(event) => {
-          setDraft(event.target.value);
-          const next = parse(event.target.value);
-          if (next !== null) { lastInput.current = next; onInput(next); }
-        }}
-        onBlur={() => {
-          focused.current = false;
-          const next = parse(draft) ?? lastInput.current;
-          setDraft('');
-          if (next !== null) onCommit(next);
-        }}
-        onKeyDown={(event) => {
-          if (event.key === 'Enter') {
-            event.preventDefault();
-            event.currentTarget.blur();
-          } else if (event.key === 'Escape') {
-            setDraft('');
-            const revert = first.current;
-            lastInput.current = null;
-            if (revert !== null) onCommit(revert);
-            event.currentTarget.blur();
-          }
-        }}
-      />
-    </label>
-  );
-}
-
 /** The Properties tab: geometry, appearance, and text for the selection. */
 function PropertiesPanel({ t, handle, snapshot, palette }: { t: Translator; handle: DesignCanvasHandle; snapshot: CanvasSnapshot; palette: TokenColors | null }) {
   const properties = snapshot.properties;
   if (properties.ids.length === 0) return <p className="art-inspector-empty">{t('panel.selectLayerHint')}</p>;
+  const corners = properties.corners ?? null;
+  const effects = properties.effects ?? null;
+  const blendMode = properties.blendMode ?? null;
   const number = (key: PropertyKey, label: string, value: number | null, extra: { min?: number; max?: number; step?: number } = {}) => (
     <NumberField
       t={t}
@@ -474,34 +304,9 @@ function PropertiesPanel({ t, handle, snapshot, palette }: { t: Translator; hand
           {action('panel.alignBottom', <IconAlignBottom size={14} />, false, () => alignCount('vertical')('max'))}
         </div>
       )}
-      {(['fill', 'stroke'] as const).map((kind) => (
-        <section key={kind} className="art-inspector-group">
-          <h3 className="art-inspector-heading">{t(kind === 'fill' ? 'panel.fill' : 'panel.stroke')}</h3>
-          <ColorField
-            t={t}
-            label={t(kind === 'fill' ? 'panel.fill' : 'panel.stroke')}
-            hex={kind === 'fill' ? properties.fill : properties.stroke}
-            onInput={(value) => handle.setColor(kind, value, false)}
-            onCommit={(value) => handle.setColor(kind, value, true)}
-          />
-          <div className="art-inspector-swatches">
-            {COLOR_ROLES.map((role) => {
-              const value = palette?.[role];
-              return value === undefined || !HEX_COLOR.test(value) ? null : (
-                <button
-                  key={role}
-                  type="button"
-                  className="art-inspector-swatch"
-                  style={{ background: value }}
-                  title={t(`design.color.${role}`)}
-                  aria-label={t(`design.color.${role}`)}
-                  onClick={() => handle.setColor(kind, value, true)}
-                />
-              );
-            })}
-          </div>
-        </section>
-      ))}
+      <PaintsSection t={t} kind="fill" rows={properties.fills} bulkHex={properties.fill} handle={handle} palette={palette} />
+      <PaintsSection t={t} kind="stroke" rows={properties.strokes} bulkHex={properties.stroke} handle={handle} palette={palette} />
+      {properties.ids.length === 1 ? <EffectsSection t={t} rows={effects} handle={handle} /> : null}
       <section className="art-inspector-group">
         <h3 className="art-inspector-heading">{t('panel.positionSize')}</h3>
         <div className="art-inspector-grid">
@@ -522,6 +327,15 @@ function PropertiesPanel({ t, handle, snapshot, palette }: { t: Translator; hand
             <Switch checked={properties.visible === true} label={t('panel.visible')} onChange={(next) => handle.setVisible(next)} />
           </label>
         </div>
+        <BlendField t={t} value={blendMode} onChange={(mode) => handle.setBlendMode(mode)} />
+        {corners === null ? null : (
+          <CornerFields
+            t={t}
+            corners={corners}
+            onPreview={(corner, value) => handle.previewCorner(corner, value)}
+            onCommit={(corner, value, previous) => handle.commitCorner(corner, value, previous)}
+          />
+        )}
       </section>
       {snapshot.isText && properties.text !== null ? (
         <section className="art-inspector-group">
