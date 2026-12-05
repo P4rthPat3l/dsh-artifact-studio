@@ -24,7 +24,7 @@ export const PREVIEW_MAX_SIDE = 1600;
  * Bumped when the worker changes the preview or summary, so cached results
  * cannot outlive the worker that produced them.
  */
-export const DESIGN_RENDER_VERSION = 4;
+export const DESIGN_RENDER_VERSION = 5;
 
 const WORKER = fileURLToPath(new URL('../worker/design-worker.js', import.meta.url));
 const PLUGIN_ROOT = fileURLToPath(new URL('../../../', import.meta.url));

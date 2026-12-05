@@ -84,6 +84,27 @@ test('FEAT-007 AC-028: a low-contrast design returns lint warnings', async () =>
   assert.ok(payload.designInfo.warnings.some((warning) => /contrast/i.test(warning)), JSON.stringify(payload.designInfo.warnings));
 });
 
+test('FEAT-007 AC-134: a wide auto-width text is reported as drawn wider than its box', async () => {
+  const { service, target } = await fixture();
+  const paragraph =
+    'Yes, a little more organisation would help, but I would keep the current test runner and top-level structure. The main problem is that some individual suites cover too many responsibilities, and they get slower every week.';
+  const narrow = `<Frame name="Card" w={420} p={20} bg="#FFFFFF" flex="col"><Text size={12} color="#0F1115" font="Inter" lineHeight={18}>${paragraph}</Text></Frame>`;
+  const manifest = await service.create(target, { type: 'design', title: 'Overflow', content: narrow, source: agent });
+  const payload = await service.read(target, manifest.id);
+  assert.ok(
+    payload.designInfo.warnings.some((warning) => /drawn as one line wider than its box/.test(warning)),
+    JSON.stringify(payload.designInfo.warnings),
+  );
+
+  const fixed = narrow.replace('<Text ', '<Text w="fill" ');
+  const fixedManifest = await service.create(target, { type: 'design', title: 'Wrapped', content: fixed, source: agent });
+  const fixedPayload = await service.read(target, fixedManifest.id);
+  assert.ok(
+    !fixedPayload.designInfo.warnings.some((warning) => /wider than its box/.test(warning)),
+    JSON.stringify(fixedPayload.designInfo.warnings),
+  );
+});
+
 test('FEAT-007 AC-029: a well-formed design carries no lint warnings', async () => {
   const { service, target } = await fixture();
   const manifest = await service.create(target, { type: 'design', title: 'Card', content: DESIGN, source: agent });
@@ -340,7 +361,7 @@ test('FEAT-007 AC-012b: the starter and mockup brief teach flex layout, not dir'
   assert.doesNotMatch(starter, /dir="/);
   assert.match(brief, /`flex` turns on auto layout/);
   assert.match(brief, /`lineHeight` is a line height in pixels/);
-  assert.match(brief, /wraps at the width its frame offers/);
+  assert.match(brief, /wraps only at a width it is given/);
   const example = brief.split('- Example: `')[1].split('`')[0];
   assert.ok((await new DesignRenderer().inspect(example)).nodes >= 3, 'brief example compiles');
   const renderer = new DesignRenderer();

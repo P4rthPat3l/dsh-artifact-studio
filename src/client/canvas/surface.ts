@@ -10,8 +10,9 @@ const DRAG_THRESHOLD = 3;
 interface PanDrag {
   startX: number;
   startY: number;
-  panX: number;
-  panY: number;
+  /** The drag already applied, so the first move past the threshold moves the whole distance. */
+  appliedX: number;
+  appliedY: number;
   /** What a release without movement selects, or null for a middle-button drag. */
   click: { id: string | null; additive: boolean } | null;
   moved: boolean;
@@ -94,7 +95,7 @@ export const CanvasSurface = defineComponent({
       if (point === null) return;
       if (event.button === 1) {
         event.preventDefault();
-        pan = { startX: event.clientX, startY: event.clientY, panX: editor.state.panX, panY: editor.state.panY, click: null, moved: true };
+        pan = { startX: event.clientX, startY: event.clientY, appliedX: 0, appliedY: 0, click: null, moved: true };
         setViewCursor(true);
         return;
       }
@@ -103,8 +104,8 @@ export const CanvasSurface = defineComponent({
       pan = {
         startX: event.clientX,
         startY: event.clientY,
-        panX: editor.state.panX,
-        panY: editor.state.panY,
+        appliedX: 0,
+        appliedY: 0,
         click: { id: hit?.id ?? null, additive: event.shiftKey || event.metaKey || event.ctrlKey },
         moved: false,
       };
@@ -117,9 +118,11 @@ export const CanvasSurface = defineComponent({
       const dy = event.clientY - pan.startY;
       if (!pan.moved && Math.abs(dx) < DRAG_THRESHOLD && Math.abs(dy) < DRAG_THRESHOLD) return;
       pan.moved = true;
-      editor.state.panX = pan.panX + dx;
-      editor.state.panY = pan.panY + dy;
-      editor.requestRepaint();
+      // The editor's own pan action, not a direct state write: it emits the
+      // viewport change that the note layer and the overlay chrome follow.
+      editor.pan(dx - pan.appliedX, dy - pan.appliedY);
+      pan.appliedX = dx;
+      pan.appliedY = dy;
     };
 
     const onMouseUp = (): void => {

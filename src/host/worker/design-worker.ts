@@ -10,7 +10,7 @@ import { SkiaRenderer } from '@open-pencil/core/canvas';
 import { renderNodesToSVG } from '@open-pencil/core/io/formats/svg';
 import { exportFigFile, parseFigFile } from '@open-pencil/core/io/formats/fig';
 import { selectionToJSX } from '@open-pencil/design-jsx';
-import { installTextMeasurer, layoutAuthoredNodes } from '@open-pencil/core/layout';
+import { getTextMeasurer, installTextMeasurer, layoutAuthoredNodes } from '@open-pencil/core/layout';
 import type { DesignInfo, DesignOutlineRow } from '../../contract.js';
 import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
 import { withFillAlpha } from '../../svg-fills.js';
@@ -412,6 +412,7 @@ function textLabel(node: SceneNode): string {
  */
 function layoutWarnings(graph: SceneGraph, page: SceneNode): string[] {
   const messages: string[] = [];
+  const measure = getTextMeasurer();
   const boxes = new Map<string, PageBox>();
   const boxOf = (node: SceneNode): PageBox => {
     const cached = boxes.get(node.id);
@@ -484,6 +485,13 @@ function layoutWarnings(graph: SceneGraph, page: SceneNode): string[] {
       const frame = boxOf(parent);
       if (inner.x + inner.w > frame.x + frame.w + 0.5 || inner.y + inner.h > frame.y + frame.h + 0.5) {
         messages.push(`Text "${textLabel(node)}" leaves its frame "${parent.name}". Give the text a width, or widen the frame.`);
+      } else if (node.textAutoResize === 'WIDTH_AND_HEIGHT' && (node.maxLines ?? 0) <= 0 && measure !== null) {
+        // Layout can wrap an auto-width text while the paint still draws one line
+        // (OpenPencil 0.16.0). Warn when the drawn line is wider than the box.
+        const natural = measure(node, undefined);
+        if (natural !== null && natural.width > node.width + 1) {
+          messages.push(`Text "${textLabel(node)}" is drawn as one line wider than its box. Give it w="fill" or a numeric width, or widen the frame.`);
+        }
       }
     }
     const key = node.parentId ?? '';

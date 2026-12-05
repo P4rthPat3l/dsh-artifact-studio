@@ -439,6 +439,17 @@ host.addEventListener('wheel', (event) => {
   }
   apply();
 }, { passive: false });
+// A note opened from the exported notes list centers its layer first, and the
+// board zooms in far enough for the note's badge to be readable.
+window.dshMockupView = {
+  focusPoint: function (x, y) {
+    if (zoom < 0.6) zoom = 0.6;
+    panX = window.innerWidth / 2 - x * zoom;
+    panY = window.innerHeight / 2 - y * zoom;
+    touched = true;
+    apply();
+  }
+};
 `;
 }
 
@@ -453,14 +464,29 @@ const NOTES_CSS = [
   '.dsh-note-pin{position:absolute;box-sizing:border-box;padding:0;border:2px dashed rgba(194,65,12,.5);border-radius:999px;background:transparent;cursor:pointer;pointer-events:auto;z-index:2}',
   '.dsh-note-pin:hover,.dsh-note-pin:focus-visible{border-style:solid;border-color:#c2410c;background:rgba(194,65,12,.08);outline:none}',
   '.dsh-note-pin:focus-visible{box-shadow:0 0 0 2px #fff,0 0 0 4px #c2410c}',
-  '#dsh-note-card{position:fixed;z-index:7;box-sizing:border-box;width:340px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:16px 42px 16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;color:#0f172a;font:13px/1.5 Inter,system-ui,sans-serif;box-shadow:0 18px 48px rgba(15,23,42,.22)}',
+  '#dsh-note-card{position:fixed;z-index:7;box-sizing:border-box;width:340px;max-width:calc(100vw - 24px);max-height:calc(100vh - 24px);overflow:auto;padding:16px 48px 16px 18px;border:1px solid #e2e8f0;border-radius:12px;background:#fff;color:#0f172a;font:13px/1.5 Inter,system-ui,sans-serif;box-shadow:0 18px 48px rgba(15,23,42,.22)}',
   '#dsh-note-card[hidden]{display:none}',
   '#dsh-note-card .kicker{margin:0 0 4px;font-size:11px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;color:#c2410c}',
   '#dsh-note-card h2{margin:0 0 8px;font-size:15px;font-weight:700}',
   '#dsh-note-card p.body{margin:0;white-space:pre-wrap;color:#334155}',
-  '#dsh-note-close{position:absolute;top:6px;right:6px;width:26px;height:26px;border:0;border-radius:6px;background:transparent;color:#64748b;font:400 18px/1 Inter,system-ui,sans-serif;cursor:pointer}',
+  '#dsh-note-close{position:absolute;top:6px;right:6px;width:30px;height:30px;border:0;border-radius:8px;background:transparent;color:#64748b;font:400 20px/1 Inter,system-ui,sans-serif;cursor:pointer}',
   '#dsh-note-close:hover{background:#f1f5f9;color:#0f172a}',
   '#dsh-note-hint{position:fixed;left:50%;top:16px;transform:translateX(-50%);z-index:6;margin:0;padding:8px 14px;border-radius:999px;background:#0f172a;color:#fff;font:500 12px/1.4 Inter,system-ui,sans-serif;text-align:center;max-width:calc(100vw - 24px);pointer-events:none;box-shadow:0 8px 24px rgba(15,23,42,.2)}',
+  '#dsh-notes-toggle{position:fixed;left:12px;bottom:12px;z-index:6;display:none;align-items:center;gap:7px;height:40px;padding:0 14px;border:0;border-radius:999px;background:#0f172a;color:#fff;font:600 13px/1 Inter,system-ui,sans-serif;cursor:pointer;box-shadow:0 8px 24px rgba(15,23,42,.28)}',
+  '#dsh-notes-toggle .count{display:inline-flex;align-items:center;justify-content:center;min-width:20px;height:20px;padding:0 5px;border-radius:10px;background:#c2410c;color:#fff;font-size:11px;font-weight:700}',
+  '#dsh-notes-sheet{position:fixed;left:0;right:0;bottom:0;z-index:8;display:flex;flex-direction:column;max-height:72vh;border-radius:16px 16px 0 0;background:#fff;color:#0f172a;box-shadow:0 -18px 48px rgba(15,23,42,.3)}',
+  '#dsh-notes-sheet[hidden]{display:none}',
+  '#dsh-notes-sheet .head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 10px 8px 16px;border-bottom:1px solid #e2e8f0}',
+  '#dsh-notes-sheet h2{margin:0;font:700 15px/1.3 Inter,system-ui,sans-serif}',
+  '#dsh-notes-sheet .list{list-style:none;margin:0;padding:6px;overflow:auto;-webkit-overflow-scrolling:touch}',
+  '#dsh-notes-sheet .row{display:block;width:100%;min-height:48px;padding:10px 12px;border:0;border-radius:10px;background:transparent;color:inherit;font:inherit;text-align:left;cursor:pointer}',
+  '#dsh-notes-sheet .row:hover,#dsh-notes-sheet .row:focus-visible{background:#f1f5f9;outline:none}',
+  '#dsh-notes-sheet .row:focus-visible{box-shadow:inset 0 0 0 2px #c2410c}',
+  '#dsh-notes-sheet .row .t{display:block;font:600 13px/1.35 Inter,system-ui,sans-serif}',
+  '#dsh-notes-sheet .row .s{display:-webkit-box;margin-top:2px;overflow:hidden;-webkit-line-clamp:2;-webkit-box-orient:vertical;color:#64748b;font:400 12px/1.45 Inter,system-ui,sans-serif}',
+  '#dsh-notes-sheet-close{width:40px;height:40px;border:0;border-radius:10px;background:transparent;color:#64748b;font:400 22px/1 Inter,system-ui,sans-serif;cursor:pointer}',
+  '#dsh-notes-sheet-close:hover{background:#f1f5f9;color:#0f172a}',
+  '@media (max-width:720px),(pointer:coarse){.dsh-note-pin{display:none}#dsh-notes-toggle{display:inline-flex}#dsh-note-hint{display:none}#dsh-note-card{left:12px !important;right:12px;top:auto !important;bottom:64px;width:auto;max-height:46vh;padding:14px 48px 14px 16px}#dsh-note-close{width:40px;height:40px;font-size:22px}}',
 ].join('');
 
 /**
@@ -472,8 +498,8 @@ const NOTES_CSS = [
 function notePins(notes: readonly SvgNote[]): string {
   const pad = 6;
   return notes
-    .map((note) =>
-      '<button class="dsh-note-pin" type="button"' +
+    .map((note, index) =>
+      '<button class="dsh-note-pin" type="button" data-note="' + index + '"' +
       ' style="left:' + px(note.x - pad) + ';top:' + px(note.y - pad) + ';width:' + px(note.width + pad * 2) + ';height:' + px(note.height + pad * 2) + '"' +
       ' aria-label="' + escapeHtml('Show note: ' + (note.title || 'Note')) + '"' +
       ' aria-expanded="false" aria-controls="dsh-note-card"></button>',
@@ -495,13 +521,52 @@ function noteChrome(): string {
     '<p id="dsh-note-hint">Hover a dashed badge to read its note.</p>';
 }
 
+/** The first line of a note, shortened for a list row. */
+function noteSnippet(text: string): string {
+  const line = text.split('\n')[0]?.trim() ?? '';
+  return line.length <= 88 ? line : line.slice(0, 87).trimEnd() + '…';
+}
+
 /**
- * The note overlay script: one card, pins generated by the page, and the card text.
+ * The notes list a phone reader opens: a counted toggle and a sheet with one row per
+ * distinct note. The sheet is the phone's way in, because a fitted board has no usable pins.
+ * @param notes the notes.
+ * @returns the markup.
+ */
+function noteList(notes: readonly SvgNote[]): string {
+  // A note repeated on several screens is one row; it opens its first pin.
+  const seen = new Set<string>();
+  const unique: Array<{ index: number; note: SvgNote }> = [];
+  notes.forEach((note, index) => {
+    const key = note.title + '\u0000' + note.text;
+    if (seen.has(key)) return;
+    seen.add(key);
+    unique.push({ index, note });
+  });
+  const rows = unique
+    .map(({ index, note }) =>
+      '<li><button class="row" type="button" data-note="' + index + '">' +
+      '<span class="t">' + escapeHtml(note.title || 'Note') + '</span>' +
+      '<span class="s">' + escapeHtml(noteSnippet(note.text)) + '</span>' +
+      '</button></li>',
+    )
+    .join('');
+  return '<button id="dsh-notes-toggle" type="button" aria-expanded="false" aria-controls="dsh-notes-sheet">' +
+    'Notes <span class="count">' + unique.length + '</span></button>' +
+    '<div id="dsh-notes-sheet" role="dialog" aria-labelledby="dsh-notes-sheet-title" hidden>' +
+    '<div class="head"><h2 id="dsh-notes-sheet-title">Notes</h2>' +
+    '<button id="dsh-notes-sheet-close" type="button" aria-label="Close notes">&times;</button></div>' +
+    '<ul class="list">' + rows + '</ul>' +
+    '</div>';
+}
+
+/**
+ * The note overlay script: one card, one notes sheet, and the pins generated by the page.
  * @param notes the notes.
  * @returns the script body.
  */
 function noteScript(notes: readonly SvgNote[]): string {
-  const data = JSON.stringify(notes.map((note) => ({ title: note.title, text: note.text })))
+  const data = JSON.stringify(notes.map((note) => ({ title: note.title, text: note.text, x: note.x, y: note.y, width: note.width, height: note.height })))
     .replace(/</g, '\\u003c')
     .replace(/\u2028/g, '\\u2028')
     .replace(/\u2029/g, '\\u2029');
@@ -514,7 +579,13 @@ function noteScript(notes: readonly SvgNote[]): string {
     '  const body = document.getElementById("dsh-note-text");',
     '  const closeButton = document.getElementById("dsh-note-close");',
     '  const hint = document.getElementById("dsh-note-hint");',
-    '  if (!card || !title || !body || !closeButton || !hint || pins.length === 0) return;',
+    '  const toggle = document.getElementById("dsh-notes-toggle");',
+    '  const sheet = document.getElementById("dsh-notes-sheet");',
+    '  const sheetClose = document.getElementById("dsh-notes-sheet-close");',
+    '  const rows = Array.from(document.querySelectorAll("#dsh-notes-sheet .row"));',
+    '  const board = document.getElementById("dsh-mockup");',
+    '  if (!card || !title || !body || !closeButton || !hint || !toggle || !sheet || !sheetClose || pins.length === 0) return;',
+    '  const narrow = window.matchMedia ? window.matchMedia("(max-width: 720px), (pointer: coarse)") : null;',
     '  let active = -1;',
     '  let pinned = -1;',
     '  let currentPin = null;',
@@ -523,6 +594,7 @@ function noteScript(notes: readonly SvgNote[]): string {
     '  let suppressFocus = false;',
     '',
     '  function placeCard(pin) {',
+    '    if (narrow !== null && narrow.matches) return;',
     '    const rect = pin.getBoundingClientRect();',
     '    const width = card.offsetWidth || 340;',
     '    const height = card.offsetHeight || 180;',
@@ -544,6 +616,7 @@ function noteScript(notes: readonly SvgNote[]): string {
     '  }',
     '',
     '  function startFollow() {',
+    '    if (narrow !== null && narrow.matches) return;',
     '    if (followFrame === 0) followFrame = window.requestAnimationFrame(follow);',
     '  }',
     '',
@@ -573,18 +646,42 @@ function noteScript(notes: readonly SvgNote[]): string {
     '    }, 140);',
     '  }',
     '',
-    '  function close() {',
+    '  function close(focusPin) {',
     '    pinned = -1;',
     '    card.hidden = true;',
     '    if (active >= 0) pins[active].setAttribute("aria-expanded", "false");',
     '    const last = currentPin;',
     '    active = -1;',
     '    currentPin = null;',
-    '    if (last) {',
+    '    if (focusPin && last) {',
     '      suppressFocus = true;',
     '      last.focus();',
     '      suppressFocus = false;',
     '    }',
+    '  }',
+    '',
+    '  function openSheet() {',
+    '    close(false);',
+    '    sheet.hidden = false;',
+    '    toggle.setAttribute("aria-expanded", "true");',
+    '    sheetClose.focus();',
+    '  }',
+    '',
+    '  function closeSheet() {',
+    '    sheet.hidden = true;',
+    '    toggle.setAttribute("aria-expanded", "false");',
+    '  }',
+    '',
+    '  function fromList(index) {',
+    '    const note = notes[index];',
+    '    if (!note) return;',
+    '    closeSheet();',
+    '    if (window.dshMockupView && typeof window.dshMockupView.focusPoint === "function") {',
+    '      window.dshMockupView.focusPoint(note.x + note.width / 2, note.y + note.height / 2);',
+    '    }',
+    '    pinned = index;',
+    '    show(index, pins[index]);',
+    '    closeButton.focus();',
     '  }',
     '',
     '  pins.forEach(function (pin, index) {',
@@ -595,19 +692,39 @@ function noteScript(notes: readonly SvgNote[]): string {
     '    pin.addEventListener("pointerdown", function (event) { event.stopPropagation(); });',
     '    pin.addEventListener("click", function (event) {',
     '      event.stopPropagation();',
-    '      if (pinned === index) { close(); return; }',
+    '      if (pinned === index) { close(false); return; }',
     '      pinned = index;',
     '      show(index, pin);',
     '      closeButton.focus();',
     '    });',
     '  });',
+    '  rows.forEach(function (row) {',
+    '    row.addEventListener("click", function () {',
+    '      const index = Number(row.getAttribute("data-note"));',
+    '      if (!Number.isInteger(index) || index < 0 || index >= notes.length) return;',
+    '      fromList(index);',
+    '    });',
+    '  });',
+    '  toggle.addEventListener("click", function () {',
+    '    if (sheet.hidden) openSheet();',
+    '    else { closeSheet(); toggle.focus(); }',
+    '  });',
+    '  sheetClose.addEventListener("click", function () { closeSheet(); toggle.focus(); });',
+    '  if (board) board.addEventListener("pointerdown", function () { if (!sheet.hidden) closeSheet(); });',
     '  card.addEventListener("pointerenter", function () { clearTimeout(hideTimer); });',
     '  card.addEventListener("pointerleave", hide);',
-    '  closeButton.addEventListener("click", function (event) { event.stopPropagation(); close(); });',
+    '  closeButton.addEventListener("click", function (event) { event.stopPropagation(); close(true); });',
     '  window.addEventListener("keydown", function (event) {',
-    '    if (event.key !== "Escape" || card.hidden) return;',
+    '    if (event.key !== "Escape") return;',
+    '    if (!sheet.hidden) {',
+    '      event.stopPropagation();',
+    '      closeSheet();',
+    '      toggle.focus();',
+    '      return;',
+    '    }',
+    '    if (card.hidden) return;',
     '    event.stopPropagation();',
-    '    close();',
+    '    close(true);',
     '  });',
     '  window.addEventListener("resize", function () { if (!card.hidden) placeCard(currentPin || pins[0]); });',
     '})();',
@@ -633,7 +750,7 @@ export async function buildSvgViewerHtml(input: { title: string; model: SvgPageM
     '.t{margin:0;cursor:text;user-select:text;-webkit-user-select:text}',
   ].join('');
   const notePinsHtml = hasNotes ? '<div id="dsh-notes">' + notePins(model.notes) + '</div>' : '';
-  const noteChromeHtml = hasNotes ? noteChrome() : '';
+  const noteChromeHtml = hasNotes ? noteChrome() + noteList(model.notes) : '';
   const noteScriptHtml = hasNotes ? '<script>' + noteScript(model.notes) + '</script>' : '';
   const html = [
     '<!doctype html>',

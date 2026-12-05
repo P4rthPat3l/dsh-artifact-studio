@@ -154,6 +154,48 @@ test('AC-SVG-010: a note renders a pin over its layer and a card with its text',
   assert.ok(!hostile.includes('</script><script>alert'), 'a note must not close the page script');
   assert.ok(hostile.includes('\\u003c/script>'), 'a note is JSON-escaped');
   assert.ok(hostile.includes('aria-label="Show note: &lt;Note&gt;"'), 'a note title is attribute-escaped');
+  assert.ok(hostile.includes('<span class="t">&lt;Note&gt;</span>'), 'a note title is escaped in the notes list');
+});
+
+test('AC-SVG-014: the notes list opens a note and centers it on a phone', async () => {
+  const html = (await buildSvgViewerHtml({
+    title: 'Notes',
+    model: model([box(0)], { notes: [note(), note({ nodeId: 'n2', title: 'Second note', text: 'Another note body.', x: 300, y: 400 }), note({ nodeId: 'n3', title: 'Change 1', x: 200, y: 300 })] }),
+  })).toString('utf8');
+  assert.match(html, /Notes <span class="count">2<\/span>/, 'a repeated note makes one row');
+  assert.match(html, /@media \(max-width:720px\),\(pointer:coarse\)\{/);
+  assert.match(html, /#dsh-note-close\{width:40px;height:40px/);
+  assert.match(html, /\.dsh-note-pin\{display:none\}/);
+  const dom = new JSDOM(html, { pretendToBeVisual: true, runScripts: 'dangerously', url: 'http://localhost/' });
+  const { window } = dom;
+  try {
+    const toggle = window.document.getElementById('dsh-notes-toggle');
+    const sheet = window.document.getElementById('dsh-notes-sheet');
+    const card = window.document.getElementById('dsh-note-card');
+    const bar = window.document.getElementById('dsh-pan');
+    const stage = window.document.getElementById('dsh-stage');
+    const rows = window.document.querySelectorAll('#dsh-notes-sheet .row');
+    assert.equal(rows.length, 2, 'a repeated note makes one row');
+    assert.equal(window.document.querySelectorAll('.dsh-note-pin').length, 3);
+    assert.equal(sheet.hidden, true);
+    toggle.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(sheet.hidden, false);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'true');
+    assert.equal(card.hidden, true, 'opening the list closes an open card');
+    const before = bar.style.transform;
+    rows[1].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    assert.equal(sheet.hidden, true);
+    assert.equal(toggle.getAttribute('aria-expanded'), 'false');
+    assert.equal(window.document.getElementById('dsh-note-title').textContent, 'Second note');
+    assert.equal(window.document.getElementById('dsh-note-text').textContent, 'Another note body.');
+    assert.equal(card.hidden, false);
+    assert.notEqual(bar.style.transform, before, 'the page centers the tapped note');
+    assert.ok(Number(stage.style.zoom) >= 0.6, 'a focused note keeps a readable zoom');
+    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }));
+    assert.equal(card.hidden, true);
+  } finally {
+    window.close();
+  }
 });
 
 test('AC-SVG-011: a note opens on hover, stays when clicked, and closes on Escape', async () => {
@@ -194,6 +236,8 @@ test('AC-SVG-012: a page without notes carries no note layer', async () => {
   assert.ok(!html.includes('dsh-note-pin'));
   assert.ok(!html.includes('dsh-note-card'));
   assert.ok(!html.includes('dsh-note-hint'));
+  assert.ok(!html.includes('dsh-notes-toggle'));
+  assert.ok(!html.includes('dsh-notes-sheet'));
 });
 
 
