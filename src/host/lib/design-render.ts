@@ -24,7 +24,7 @@ export const PREVIEW_MAX_SIDE = 1600;
  * Bumped when the worker changes the preview or summary, so cached results
  * cannot outlive the worker that produced them.
  */
-export const DESIGN_RENDER_VERSION = 6;
+export const DESIGN_RENDER_VERSION = 7;
 
 const WORKER = fileURLToPath(new URL('../worker/design-worker.js', import.meta.url));
 const PLUGIN_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -124,6 +124,15 @@ function encodeImages(images: DesignImage[]): Array<{ hash: string; bytes: strin
   return images.map((image) => ({ hash: image.hash, bytes: image.bytes.toString('base64') }));
 }
 
+/**
+ * The page field of a worker request, present only when a page was named.
+ * @param page the page name, or undefined for the first page.
+ * @returns the request field.
+ */
+function pageOption(page: string | undefined): { page?: string } {
+  return page === undefined ? {} : { page };
+}
+
 /** One preview image and its summary. */
 export interface RenderedPreview {
   bytes: Buffer;
@@ -182,8 +191,8 @@ export class DesignRenderer {
    * @param targetPath the dotted layer path from the page.
    * @returns the layer summary.
    */
-  async readNode(source: string, targetPath: string, images: DesignImage[] = []): Promise<DesignNodeInfo> {
-    const response = await this.request(source, { action: 'node', targetPath, images: encodeImages(images) });
+  async readNode(source: string, targetPath: string, images: DesignImage[] = [], page?: string): Promise<DesignNodeInfo> {
+    const response = await this.request(source, { action: 'node', targetPath, images: encodeImages(images), ...pageOption(page) });
     if (response.node === undefined) {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer.');
     }
@@ -196,8 +205,8 @@ export class DesignRenderer {
    * @param query the name or text substring, or the exact type.
    * @returns the matches and whether more exist.
    */
-  async queryNodes(source: string, query: string, images: DesignImage[] = []): Promise<{ matches: DesignNodeMatch[]; truncated: boolean }> {
-    const response = await this.request(source, { action: 'node', query, images: encodeImages(images) });
+  async queryNodes(source: string, query: string, images: DesignImage[] = [], page?: string): Promise<{ matches: DesignNodeMatch[]; truncated: boolean }> {
+    const response = await this.request(source, { action: 'node', query, images: encodeImages(images), ...pageOption(page) });
     if (response.matches === undefined) {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer matches.');
     }
@@ -211,8 +220,8 @@ export class DesignRenderer {
    * @param layerPath the dotted layer path to render instead of the whole design.
    * @returns the image and summary.
    */
-  async preview(source: string, maxSide: number, layerPath?: string, images: DesignImage[] = []): Promise<RenderedPreview> {
-    const response = await this.request(source, { action: 'preview', maxSide, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
+  async preview(source: string, maxSide: number, layerPath?: string, images: DesignImage[] = [], page?: string): Promise<RenderedPreview> {
+    const response = await this.request(source, { action: 'preview', maxSide, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }), ...pageOption(page) });
     if (typeof response.data !== 'string' || typeof response.width !== 'number' || typeof response.height !== 'number' || typeof response.scale !== 'number') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no image.');
     }
@@ -233,8 +242,8 @@ export class DesignRenderer {
    * @param layerPath the dotted layer path to export instead of the whole design.
    * @returns the file bytes and media type.
    */
-  async exportContent(source: string, format: WorkerFormat, layerPath?: string, images: DesignImage[] = []): Promise<RenderedExport> {
-    const response = await this.request(source, { action: 'export', format, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
+  async exportContent(source: string, format: WorkerFormat, layerPath?: string, images: DesignImage[] = [], page?: string): Promise<RenderedExport> {
+    const response = await this.request(source, { action: 'export', format, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }), ...pageOption(page) });
     if (typeof response.data !== 'string' || typeof response.mediaType !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no file.');
     }
@@ -265,8 +274,8 @@ export class DesignRenderer {
    * @param input the target path and replacement JSX or property changes.
    * @returns the patched source and its summary.
    */
-  async patch(source: string, input: { targetPath: string; patch?: string; changes?: DesignNodeChanges }, images: DesignImage[] = []): Promise<PatchedDesign> {
-    const response = await this.request(source, { action: 'patch', ...input, images: encodeImages(images) });
+  async patch(source: string, input: { targetPath: string; patch?: string; changes?: DesignNodeChanges }, images: DesignImage[] = [], page?: string): Promise<PatchedDesign> {
+    const response = await this.request(source, { action: 'patch', ...input, images: encodeImages(images), ...pageOption(page) });
     if (typeof response.source !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no patched source.');
     }
@@ -279,8 +288,8 @@ export class DesignRenderer {
    * @param source the Design JSX source.
    * @returns the page model.
    */
-  async pageModel(source: string, images: DesignImage[] = []): Promise<SvgPageModel> {
-    const response = await this.request(source, { action: 'export', format: 'html-svg', images: encodeImages(images) });
+  async pageModel(source: string, images: DesignImage[] = [], page?: string): Promise<SvgPageModel> {
+    const response = await this.request(source, { action: 'export', format: 'html-svg', images: encodeImages(images), ...pageOption(page) });
     if (typeof response.data !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no page model.');
     }

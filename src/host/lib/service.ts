@@ -301,7 +301,7 @@ export class ArtifactService {
   async readNode(
     target: Target,
     id: string,
-    input: { version?: number; path: string } | { version?: number; query: string },
+    input: { version?: number; page?: string; path: string } | { version?: number; page?: string; query: string },
   ): Promise<DesignLayerRead> {
     const root = await this.root(target, id);
     const result = await this.store.read(root, id, input.version);
@@ -310,9 +310,9 @@ export class ArtifactService {
     }
     const images = await this.imagesFor(root, id, result.content);
     if ('path' in input) {
-      return { manifest: result.manifest, version: result.version, node: await this.designs.readNode(result.content, input.path, images) };
+      return { manifest: result.manifest, version: result.version, node: await this.designs.readNode(result.content, input.path, images, input.page) };
     }
-    const matches = await this.designs.queryNodes(result.content, input.query, images);
+    const matches = await this.designs.queryNodes(result.content, input.query, images, input.page);
     return { manifest: result.manifest, version: result.version, matches: matches.matches, truncated: matches.truncated };
   }
 
@@ -441,7 +441,7 @@ export class ArtifactService {
   async patchDesign(
     target: Target,
     id: string,
-    input: { baseVersion: number; patch?: string; changes?: DesignNodeChanges; targetPath: string; source: VersionSource },
+    input: { baseVersion: number; patch?: string; changes?: DesignNodeChanges; targetPath: string; page?: string; source: VersionSource },
   ): Promise<Manifest> {
     const root = await this.root(target, id);
     const current = await this.store.manifest(root, id);
@@ -450,7 +450,7 @@ export class ArtifactService {
     }
     const existing = await this.store.read(root, id);
     const images = await this.imagesFor(root, id, existing.content + (input.patch ?? ''));
-    const patched = await this.designs.patch(existing.content, { targetPath: input.targetPath, patch: input.patch, changes: input.changes }, images);
+    const patched = await this.designs.patch(existing.content, { targetPath: input.targetPath, patch: input.patch, changes: input.changes }, images, input.page);
     const manifest = await this.store.update(root, id, {
       baseVersion: input.baseVersion,
       content: patched.source,
@@ -544,11 +544,11 @@ export class ArtifactService {
    * @param layerPath the dotted design layer to export instead of the whole artifact.
    * @returns the exported file.
    */
-  async export(target: Target, id: string, format: ExportFormat, version?: number, sheet?: string, layerPath?: string): Promise<ExportedFile> {
+  async export(target: Target, id: string, format: ExportFormat, version?: number, sheet?: string, layerPath?: string, page?: string): Promise<ExportedFile> {
     const root = await this.root(target, id);
     const result = await this.store.read(root, id, version);
     const { manifest, content, version: readVersion } = result;
-    return writeExport(root, { ...manifest, version: readVersion }, content, format, BUILT_IN, this.now(), this.designs, sheet, layerPath, manifest.type === 'design' ? await this.imagesFor(root, id, content) : []);
+    return writeExport(root, { ...manifest, version: readVersion }, content, format, BUILT_IN, this.now(), this.designs, sheet, layerPath, manifest.type === 'design' ? await this.imagesFor(root, id, content) : [], page);
   }
 
   /**
@@ -558,19 +558,20 @@ export class ArtifactService {
    * @param id the artifact id.
    * @param version the version, when the caller named one.
    * @param layerPath the dotted design layer to render instead of the whole design.
+   * @param page the page to render by name; the first page when omitted.
    * @returns the preview.
    */
-  async preview(target: Target, id: string, version?: number, layerPath?: string): Promise<PreviewResult> {
+  async preview(target: Target, id: string, version?: number, layerPath?: string, page?: string): Promise<PreviewResult> {
     const root = await this.root(target, id);
     const { manifest, content } = await this.store.read(root, id, version);
     if (manifest.type !== 'design') {
       throw new ArtifactError('artifact/unsupported-type', 'Only a design has a rendered preview.', { type: manifest.type });
     }
     const images = await this.imagesFor(root, id, content);
-    const cached = layerPath === undefined ? await this.readPreview(root, id, content, images) : undefined;
+    const cached = layerPath === undefined && page === undefined ? await this.readPreview(root, id, content, images) : undefined;
     if (cached !== undefined) return cached;
-    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images);
-    if (layerPath === undefined) await this.writePreview(root, id, content, rendered, images);
+    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images, page);
+    if (layerPath === undefined && page === undefined) await this.writePreview(root, id, content, rendered, images);
     return {
       mediaType: 'image/png',
       data: rendered.bytes.toString('base64'),
@@ -589,12 +590,12 @@ export class ArtifactService {
    * @param layerPath the dotted design layer to render instead of the whole design.
    * @returns the preview.
    */
-  async previewSource(content: string, layerPath?: string, target?: Target, id?: string): Promise<PreviewResult> {
+  async previewSource(content: string, layerPath?: string, target?: Target, id?: string, page?: string): Promise<PreviewResult> {
     if (content.trim() === '') {
       throw new ArtifactError('artifact/bad-request', 'A preview of unsaved content needs the Design JSX source.');
     }
     const images = target !== undefined && id !== undefined ? await this.imagesFor(await this.root(target, id), id, content) : [];
-    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images);
+    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images, page);
     return {
       mediaType: 'image/png',
       data: rendered.bytes.toString('base64'),

@@ -69,9 +69,10 @@ function isMarked(token: Token): token is MarkedToken {
  * @param now the clock value.
  * @param layerName the exported layer, which keeps two layers from sharing a name.
  * @param layerPath the layer's dotted path, which keeps two same-named layers apart.
+ * @param page the exported page, which keeps two pages exported in one second apart.
  * @returns the file name.
  */
-function exportFileName(manifest: Manifest, format: ExportFormat, now: Date, layerName?: string, layerPath?: string): string {
+function exportFileName(manifest: Manifest, format: ExportFormat, now: Date, layerName?: string, layerPath?: string, page?: string): string {
   const slug = (value: string): string =>
     value
       .toLowerCase()
@@ -80,10 +81,11 @@ function exportFileName(manifest: Manifest, format: ExportFormat, now: Date, lay
       .replace(/^-+|-+$/g, '')
       .slice(0, 60);
   const title = slug(manifest.title) || 'artifact';
+  const pageSuffix = page === undefined ? '' : '-' + (slug(page) || 'page');
   const pathSuffix = layerPath === undefined ? '' : '-' + layerPath.replace(/\./g, '-');
   const layer = layerName === undefined ? '' : '-' + (slug(layerName) || 'layer') + pathSuffix;
   const stamp = now.toISOString().replace(/[-:]/g, '').replace(/\..*$/, '').replace('T', '-');
-  return `${title}${layer}-v${manifest.version}-${stamp}.${EXTENSIONS[format] ?? format}`;
+  return `${title}${pageSuffix}${layer}-v${manifest.version}-${stamp}.${EXTENSIONS[format] ?? format}`;
 }
 
 /**
@@ -473,6 +475,7 @@ export async function writeExport(
   sheet?: string,
   layerPath?: string,
   images: DesignImage[] = [],
+  page?: string,
 ): Promise<ExportedFile> {
   if (!FORMATS_BY_TYPE[manifest.type].includes(format)) {
     throw new ArtifactError('artifact/unsupported-format', `A ${manifest.type} cannot be exported as ${format}.`, {
@@ -499,11 +502,11 @@ export async function writeExport(
       data = await buildViewerHtml({ title: manifest.title, fig: scene.bytes });
       mediaType = 'text/html';
     } else if (format === 'html-svg') {
-      const model = await designs.pageModel(content, images);
+      const model = await designs.pageModel(content, images, page);
       data = await buildSvgViewerHtml({ title: manifest.title, model });
       mediaType = 'text/html';
     } else if (format === 'png' || format === 'svg' || format === 'fig' || format === 'tokens') {
-      const rendered = await designs.exportContent(content, format, layerPath, images);
+      const rendered = await designs.exportContent(content, format, layerPath, images, page);
       data = rendered.bytes;
       mediaType = rendered.mediaType;
       layerName = rendered.name;
@@ -539,7 +542,7 @@ export async function writeExport(
   else if (manifest.type === 'page') data = Buffer.from(composePage(content, design.css, PAGE_CSP, manifest.title), 'utf8');
   else data = Buffer.from(docToHtml(manifest.title, content, design.css), 'utf8');
   const dir = path.join(root.root, 'exports');
-  const fileName = exportFileName(manifest, format, now, layerName, layerPath);
+  const fileName = exportFileName(manifest, format, now, layerName, layerPath, page);
   const file = path.join(dir, fileName);
   await withLock(dir, async () => {
     await assertWithin(root.root, dir);

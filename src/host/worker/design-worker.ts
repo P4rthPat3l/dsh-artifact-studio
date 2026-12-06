@@ -17,6 +17,8 @@ import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
 import { withFillAlpha } from '../../svg-fills.js';
 import { designTokenDocument } from '../../design-tokens.js';
 import type { TokenUsage } from '../../design-tokens.js';
+import { joinDesignPages, splitDesignPages } from '../../design-pages.js';
+import type { DesignSection } from '../../design-pages.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { descendants, isNodeVisible } from '../../scene-walk.js';
 import { buildPageModel, colorHex } from './page-model.js';
@@ -78,7 +80,9 @@ const { renderJSX } = designJSXRenderer(
 
 interface Compiled {
   graph: SceneGraph;
+  pages: SceneNode[];
   page: SceneNode;
+  marked: boolean;
   renderWarnings: string[];
 }
 
@@ -92,24 +96,51 @@ function messageOf(error: unknown): string {
 }
 
 /**
- * Compile a source into a graph whose first page holds the top-level elements,
- * keeping the renderer's warnings about ignored props and helper options.
+ * Compile a source into a graph with one engine page per page section, keeping the
+ * renderer's warnings about ignored props and helper options.
  * @param source the Design JSX source.
- * @returns the graph, page, and warnings.
+ * @param images the referenced image bytes.
+ * @param pageName the page to select by name; the first page when omitted.
+ * @returns the graph, its pages, the selected page, and warnings.
  */
-async function compile(source: string, images: Array<{ hash: string; bytes: string }> = []): Promise<Compiled> {
+async function compile(source: string, images: Array<{ hash: string; bytes: string }> = [], pageName?: string): Promise<Compiled> {
   const graph = new SceneGraph();
   for (const image of images) graph.images.set(image.hash, Buffer.from(image.bytes, 'base64'));
-  const results = await renderJSX(graph, source);
-  const page = graph.getPages()[0];
-  if (page === undefined) throw new Error('The design has no page.');
+  const sections = splitDesignPages(source);
+  const marked = sections.some((section) => section.name !== null);
   const renderWarnings: string[] = [];
-  for (const result of results) {
-    for (const warning of result.warnings ?? []) {
-      if (!renderWarnings.includes(warning)) renderWarnings.push(warning);
+  for (const [index, section] of sections.entries()) {
+    const page = index === 0 ? graph.getPages()[0] : graph.addPage(section.name ?? 'Page ' + String(index + 1));
+    if (page === undefined) throw new Error('The design has no page.');
+    if (index === 0 && section.name !== null) graph.updateNode(page.id, { name: section.name });
+    const results = await renderJSX(graph, section.source, { parentId: page.id });
+    for (const result of results) {
+      for (const warning of result.warnings ?? []) {
+        if (!renderWarnings.includes(warning)) renderWarnings.push(warning);
+      }
     }
   }
-  return { graph, page, renderWarnings };
+  const pages = graph.getPages();
+  const page = pageName === undefined ? pages[0] : pages.find((candidate) => candidate.name === pageName);
+  if (page === undefined) {
+    throw new Error('Page "' + String(pageName) + '" does not exist. Pages: ' + pages.map((candidate) => candidate.name).join(', ') + '.');
+  }
+  return { graph, pages, page, marked, renderWarnings };
+}
+
+/**
+ * The stored source of every page in order, with page markers when the design has more than one page.
+ * @param compiled the compiled design.
+ * @returns the Design JSX, or null when a page serialized to nothing.
+ */
+function serializeDesign(compiled: Compiled): string | null {
+  const sections: DesignSection[] = [];
+  for (const page of compiled.pages) {
+    const source = selectionToJSX(page.childIds, compiled.graph);
+    if (source === null) return null;
+    sections.push({ name: compiled.marked ? page.name : null, source });
+  }
+  return joinDesignPages(sections);
 }
 
 /** The most rows an outline carries, with shallower layers listed first. */
@@ -228,12 +259,13 @@ function lintWarnings(graph: SceneGraph): string[] {
  * families the engine cannot load, ignored authoring options, lint issues, and
  * layout the engine does not lint.
  * @param graph the graph.
- * @param page the page node.
+ * @param pages every page of the design.
+ * @param page the selected page, whose outline is listed.
  * @param renderWarnings the renderer's own warnings about the source.
  * @returns the summary.
  */
-function summarize(graph: SceneGraph, page: SceneNode, renderWarnings: readonly string[]): DesignInfo {
-  const nodes = descendants(graph, page);
+function summarize(graph: SceneGraph, pages: readonly SceneNode[], page: SceneNode, renderWarnings: readonly string[]): DesignInfo {
+  const nodes = pages.flatMap((candidate) => descendants(graph, candidate));
   const types: Record<string, number> = {};
   const fonts = new Set<string>();
   for (const node of nodes) {
@@ -246,7 +278,8 @@ function summarize(graph: SceneGraph, page: SceneNode, renderWarnings: readonly 
     .filter((family) => !BUNDLED_FAMILIES.has(family))
     .map((family) => `Font "${family}" is not bundled; the mockup draws it in Inter. Use Inter, Roboto, or Noto Naskh Arabic for the face you want.`);
   return {
-    pages: graph.getPages().length,
+    pages: pages.length,
+    pageNames: pages.map((candidate) => candidate.name),
     nodes: nodes.length,
     types,
     fonts: sorted,
@@ -256,7 +289,7 @@ function summarize(graph: SceneGraph, page: SceneNode, renderWarnings: readonly 
       ...capWarnings([...new Set(nodes.flatMap((node) => node.fills.filter((fill) => fill.type === 'IMAGE' && fill.imageHash && !graph.images.has(fill.imageHash)).map((fill) => 'Image asset ' + fill.imageHash + ' is not stored; add it with artifact_asset')))].sort(), 'missing images'),
       ...capWarnings(renderWarnings, 'render warnings'),
       ...lintWarnings(graph),
-      ...capWarnings(layoutWarnings(graph, page), 'layout issues'),
+      ...capWarnings(pages.flatMap((candidate) => layoutWarnings(graph, candidate)), 'layout issues'),
     ],
   };
 }
@@ -280,20 +313,24 @@ async function handleImport(bytes64: string): Promise<WorkerResponse> {
   } catch (error) {
     return { ok: false, code: 'artifact/bad-request', message: 'The file is not a readable .fig document: ' + messageOf(error) };
   }
-  const pages = graph.getPages();
-  const page = pages.find((candidate) => candidate.childIds.length > 0);
-  if (page === undefined) {
+  const pages = graph.getPages().filter((candidate) => candidate.childIds.length > 0);
+  const [first] = pages;
+  if (first === undefined) {
     return { ok: false, code: 'artifact/bad-request', message: 'The file has no page with elements. Draw the mockup in Figma before exporting it.' };
   }
-  const source = selectionToJSX(page.childIds, graph);
-  if (source === null) {
-    return { ok: false, code: 'artifact/design-render-failed', message: 'The design produced no source.' };
+  const marked = pages.length > 1;
+  const sections: DesignSection[] = [];
+  for (const page of pages) {
+    const source = selectionToJSX(page.childIds, graph);
+    if (source === null) return { ok: false, code: 'artifact/design-render-failed', message: 'The design produced no source.' };
+    sections.push({ name: marked ? page.name : null, source });
   }
-  const info = summarize(graph, page, []);
-  const skipped = pages.filter((candidate) => candidate !== page && candidate.childIds.length > 0).length;
-  if (skipped > 0) {
-    info.warnings.push(`The file holds ${skipped} more page${skipped === 1 ? '' : 's'}; only "${page.name}" was imported.`);
+  const names = sections.map((section) => section.name);
+  if (new Set(names).size !== names.length) {
+    return { ok: false, code: 'artifact/bad-request', message: 'Two pages in the file share a name. Rename one in the design app before exporting it.' };
   }
+  const source = joinDesignPages(sections);
+  const info = summarize(graph, pages, first, []);
   const selected = selectImportImages(graph.images);
   if (selected.skippedImages > 0) info.warnings.push('Skipped ' + selected.skippedImages + ' image(s) over the 5 MiB per-image or 20 MiB total limit.');
   return { ok: true, info, source, images: selected.images.map(([hash, data]) => ({ hash, bytes: Buffer.from(data).toString('base64') })) };
@@ -480,11 +517,11 @@ async function handlePatch(source: string, request: WorkerRequest): Promise<Work
   }
   let compiled: Compiled;
   try {
-    compiled = await compile(source, request.images);
+    compiled = await compile(source, request.images, request.page);
   } catch (error) {
     return compileFailure(error);
   }
-  if (hasInstanceLike(compiled.graph, compiled.page)) {
+  if (compiled.pages.some((candidate) => hasInstanceLike(compiled.graph, candidate))) {
     return {
       ok: false,
       code: 'artifact/design-instances',
@@ -559,9 +596,9 @@ async function handlePatch(source: string, request: WorkerRequest): Promise<Work
     if (!sceneNodeToJSX(target.id, compiled.graph)) return fail('changes', 'cannot serialize this layer');
     compiled.graph.updateNode(target.id, fields);
     layoutAuthoredNodes(compiled.graph, [target.id]);
-    const next = selectionToJSX(compiled.page.childIds, compiled.graph);
+    const next = serializeDesign(compiled);
     if (next === null) return { ok: false, code: 'artifact/design-render-failed', message: 'The patched design produced no source.' };
-    return { ok: true, source: next, info: summarize(compiled.graph, compiled.page, compiled.renderWarnings) };
+    return { ok: true, source: next, info: summarize(compiled.graph, compiled.pages, compiled.page, compiled.renderWarnings) };
   }
   if (patch === undefined) return { ok: false, code: 'artifact/bad-request', message: 'A patch needs JSX.' };
   const index = parent.childIds.indexOf(target.id);
@@ -587,11 +624,11 @@ async function handlePatch(source: string, request: WorkerRequest): Promise<Work
   compiled.graph.reorderChild(newId, parentId, index);
   compiled.graph.deleteNode(target.id);
   layoutAuthoredNodes(compiled.graph, [newId]);
-  const next = selectionToJSX(compiled.page.childIds, compiled.graph);
+  const next = serializeDesign(compiled);
   if (next === null) {
     return { ok: false, code: 'artifact/design-render-failed', message: 'The patched design produced no source.' };
   }
-  const info = summarize(compiled.graph, compiled.page, patchWarnings);
+  const info = summarize(compiled.graph, compiled.pages, compiled.page, patchWarnings);
   return { ok: true, info, source: next };
 }
 
@@ -819,11 +856,11 @@ async function handle(source: string, request: WorkerRequest): Promise<WorkerRes
   if (request.action === 'patch') return handlePatch(source, request);
   let compiled: Compiled;
   try {
-    compiled = await compile(source, request.images);
+    compiled = await compile(source, request.images, request.page);
   } catch (error) {
     return compileFailure(error);
   }
-  const info = summarize(compiled.graph, compiled.page, compiled.renderWarnings);
+  const info = summarize(compiled.graph, compiled.pages, compiled.page, compiled.renderWarnings);
   if (info.nodes === 0) {
     return {
       ok: false,
@@ -931,6 +968,7 @@ async function readRequest(): Promise<WorkerRequest> {
     ...(fields.changes === undefined ? {} : { changes: fields.changes }),
     ...(typeof fields.targetPath === 'string' ? { targetPath: fields.targetPath } : {}),
     ...(typeof fields.query === 'string' ? { query: fields.query } : {}),
+    ...(typeof fields.page === 'string' ? { page: fields.page } : {}),
   };
 }
 

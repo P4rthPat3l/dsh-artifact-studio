@@ -117,7 +117,7 @@ async function dispatch(service: ArtifactService, endpoint: Endpoint, fields: Fi
     case 'printable':
       return service.printable(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
     case 'preview':
-      return service.preview(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
+      return service.preview(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'), undefined, optionalString(fields, 'page'));
     case 'asset':
       return service.readAsset(target, requiredString(fields, 'id'), requiredString(fields, 'hash'));
     default: {

@@ -31,7 +31,7 @@ import type {
 export type SelectionMode = 'replace' | 'add' | 'range';
 
 /** An empty snapshot, used before the Vue bridge has mounted. */
-export const EMPTY_SNAPSHOT: CanvasSnapshot = {
+const EMPTY_SNAPSHOT: CanvasSnapshot = {
   selection: [],
   rows: [],
   properties: { ids: [], name: null, type: null, fill: null, stroke: null, fills: null, strokes: null, effects: null, corners: null, blendMode: null, x: null, y: null, width: null, height: null, rotation: null, radius: null, opacity: null, visible: null, text: null },
@@ -43,6 +43,7 @@ export const EMPTY_SNAPSHOT: CanvasSnapshot = {
   notes: [],
   tool: 'select',
   fit: true,
+  pageName: '',
   hasLinkedLayers: false,
 };
 
@@ -316,6 +317,7 @@ export function createCanvasBridge(editor: Editor, toolFor: (tool: string) => Ca
       notes: page === undefined ? [] : designNotes(editor.graph, page),
       tool: toolFor(editor.state.activeTool),
       fit: isFit(),
+      pageName: page?.name ?? '',
       hasLinkedLayers: isLinked(),
     };
   };

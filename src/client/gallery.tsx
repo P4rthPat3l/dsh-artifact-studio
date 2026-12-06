@@ -316,7 +316,7 @@ function ArtifactCover({ t, view }: { t: Translator; view: ArtifactView }) {
     let cancelled = false;
     const cancel = queueDesignCover(async () => {
       try {
-        const preview = await api.preview(view.where, view.manifest.id, version, controller.signal);
+        const preview = await api.preview(view.where, view.manifest.id, version, undefined, controller.signal);
         if (cancelled) return;
         const next = 'data:' + preview.mediaType + ';base64,' + preview.data;
         if (designCoverCache.size >= 40) designCoverCache.clear();

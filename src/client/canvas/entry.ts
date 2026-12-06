@@ -13,6 +13,8 @@ import type { DesignNote } from '../../design-notes.js';
 import { aliasUnbundledFamilies } from '../../fonts.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { descendants } from '../../scene-walk.js';
+import { joinDesignPages, splitDesignPages } from '../../design-pages.js';
+import type { DesignSection } from '../../design-pages.js';
 import type { CornerValues, EffectPatch, EffectRow, EffectViewType, PaintKind, PaintPatch, PaintRow, StrokeRow } from './appearance.js';
 import { createCanvasBridge } from './bridge.js';
 import type { SelectionMode } from './bridge.js';
@@ -153,6 +155,8 @@ export interface CanvasSnapshot {
   notes: DesignNote[];
   tool: CanvasTool;
   fit: boolean;
+  /** The page the editor shows, by name. */
+  pageName: string;
   /** Whether the page holds a linked instance or component set a canvas save would flatten. */
   hasLinkedLayers: boolean;
 }
@@ -178,6 +182,8 @@ export interface DesignCanvasOptions {
   element: HTMLElement;
   source: string;
   mode: CanvasMode;
+  /** The page to open, by name. The first page when omitted. */
+  page?: string;
   loadImage?: (hash: string) => Promise<Uint8Array | null>;
   onChange(source: string): void;
   onSave(): void;
@@ -188,6 +194,8 @@ export interface DesignCanvasOptions {
 /** What the tab can ask the canvas to do. */
 export interface DesignCanvasHandle {
   setSource(source: string): void;
+  /** Show one page by name. Resolves false when no page has that name. */
+  setPage(name: string): Promise<boolean>;
   setMode(mode: CanvasMode): void;
   setTool(tool: CanvasTool): void;
   undo(): void;
@@ -235,7 +243,10 @@ export interface DesignCanvasModule {
 /** One compiled source: the graph and the page its top-level nodes sit on. */
 interface Compiled {
   graph: SceneGraph;
+  pages: SceneNode[];
   page: SceneNode;
+  /** Whether the source marked its pages, so a save writes the markers back. */
+  marked: boolean;
 }
 
 /**
@@ -295,9 +306,10 @@ async function readInterFace(file: string): Promise<ArrayBuffer> {
 }
 
 /**
- * Compile a source into a graph whose first page holds the top-level elements.
+ * Compile a source into a graph with one engine page per page section.
  * @param source the Design JSX source.
- * @returns the graph and page.
+ * @param loadImage reads one stored asset by hash.
+ * @returns the graph, its pages, and the first page.
  */
 async function compile(source: string, loadImage?: (hash: string) => Promise<Uint8Array | null>): Promise<Compiled> {
   const graph = new SceneGraph();
@@ -306,16 +318,41 @@ async function compile(source: string, loadImage?: (hash: string) => Promise<Uin
     const images = await Promise.all(hashes.map(async (hash) => ({ hash, bytes: await loadImage(hash) })));
     for (const image of images) if (image.bytes !== null) graph.images.set(image.hash, image.bytes);
   }
-  await designJSXRenderer(
+  const renderer = designJSXRenderer(
     bundledIconProvider(async () => {
       const response = await fetch(assetUrl('icons.json'));
       if (!response.ok) throw new Error('The bundled icon set is missing.');
       return response.json();
     }),
-  ).renderJSX(graph, source);
-  const page = graph.getPages()[0];
+  );
+  const sections = splitDesignPages(source);
+  const marked = sections.some((section) => section.name !== null);
+  for (const [index, section] of sections.entries()) {
+    const page = index === 0 ? graph.getPages()[0] : graph.addPage(section.name ?? 'Page ' + String(index + 1));
+    if (page === undefined) throw new Error('The design has no page.');
+    if (index === 0 && section.name !== null) graph.updateNode(page.id, { name: section.name });
+    await renderer.renderJSX(graph, section.source, { parentId: page.id });
+  }
+  const pages = graph.getPages();
+  const page = pages[0];
   if (page === undefined) throw new Error('The design has no page.');
-  return { graph, page };
+  return { graph, pages, page, marked };
+}
+
+/**
+ * Serialize every page of a design, with page markers when the source had them.
+ * @param graph the live graph, so a page added in the canvas is kept.
+ * @param marked whether the source marked its pages.
+ * @returns the Design JSX, or null when a page serializes to nothing.
+ */
+function serializeDesign(graph: SceneGraph, marked: boolean): string | null {
+  const sections: DesignSection[] = [];
+  for (const page of graph.getPages()) {
+    const source = selectionToJSX(page.childIds, graph);
+    if (source === null) return null;
+    sections.push({ name: marked ? page.name : null, source });
+  }
+  return joinDesignPages(sections);
 }
 
 /**
@@ -367,12 +404,13 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   fontManager.setBundledFontLocator((file) => assetUrl('fonts/' + file));
   await loadExtraFonts();
   let compiled = await compile(options.source, options.loadImage);
-  await aliasUnbundledFamilies(compiled.graph, compiled.page, readInterFace);
-  let linkedLayers = hasLinkedLayers(compiled.graph, compiled.page);
+  const initialPage = options.page === undefined ? compiled.page : compiled.pages.find((page) => page.name === options.page) ?? compiled.page;
+  await aliasUnbundledFamilies(compiled.graph, initialPage, readInterFace);
+  let linkedLayers = compiled.pages.some((page) => hasLinkedLayers(compiled.graph, page));
 
   const editor: Editor = createEditor({
     graph: compiled.graph,
-    state: reactive(createDefaultEditorState(compiled.page.id)),
+    state: reactive(createDefaultEditorState(initialPage.id)),
     getViewportSize: () => ({
       width: Math.max(1, element.clientWidth),
       height: Math.max(1, element.clientHeight),
@@ -421,7 +459,8 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   // the tab can save. Text typing may add entries quickly; the source is small.
   const offHistory = editor.onEditorEvent('history:changed', () => {
     if (destroyed) return;
-    const next = selectionToJSX(compiled.page.childIds, compiled.graph);
+    const next = serializeDesign(editor.graph, compiled.marked);
+    if (next === null) return;
     if (next === lastEmitted) return;
     lastEmitted = next;
     options.onChange(next);
@@ -507,15 +546,18 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   return {
     setSource(source: string): void {
       const revision = ++sourceRevision;
+      const shownPage = editor.graph.getNode(editor.state.currentPageId)?.name;
       void (async () => {
         try {
           const next = await compile(source, options.loadImage);
           await aliasUnbundledFamilies(next.graph, next.page, readInterFace);
           if (destroyed || revision !== sourceRevision) return;
           compiled = next;
-          linkedLayers = hasLinkedLayers(next.graph, next.page);
+          linkedLayers = next.pages.some((page) => hasLinkedLayers(next.graph, page));
           lastEmitted = source;
           editor.replaceGraph(next.graph);
+          const keep = shownPage === undefined ? undefined : next.graph.getPages().find((page) => page.name === shownPage);
+          if (keep !== undefined && keep.id !== editor.state.currentPageId) await editor.switchPage(keep.id);
           editor.zoomToFit();
           lastFit = true;
           bridge.notify();
@@ -523,6 +565,19 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
           if (!destroyed && revision === sourceRevision) options.onFailure?.(messageOf(error));
         }
       })();
+    },
+    async setPage(name: string): Promise<boolean> {
+      const target = editor.graph.getPages().find((page) => page.name === name);
+      if (target === undefined) return false;
+      if (target.id !== editor.state.currentPageId) {
+        bridge.clearSelection();
+        await editor.switchPage(target.id);
+        linkedLayers = editor.graph.getPages().some((page) => hasLinkedLayers(editor.graph, page));
+      }
+      editor.zoomToFit();
+      lastFit = true;
+      bridge.notify();
+      return true;
     },
     setMode(next: CanvasMode): void {
       applyMode(next);

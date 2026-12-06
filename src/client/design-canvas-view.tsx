@@ -49,6 +49,8 @@ type State = { status: 'loading' } | { status: 'ready' } | { status: 'failed' };
 export interface DesignCanvasViewProps {
   t: Translator;
   source: string;
+  /** The page to show, by name. The first page when omitted. */
+  page?: string;
   loadImage: (hash: string) => Promise<Uint8Array | null>;
   revision: string;
   title: string;
@@ -85,7 +87,7 @@ const TOOLS: ReadonlyArray<{ value: CanvasTool; label: string; icon: ReactNode }
  * @param props the source, revision, mode, and callbacks.
  * @returns the canvas, dock, and stage overlays.
  */
-export function DesignCanvasView({ t, source, loadImage, revision, title, mode, onChange, onSave, onFailure, onHandle, onSelection, attempt, fallback }: DesignCanvasViewProps) {
+export function DesignCanvasView({ t, source, page, loadImage, revision, title, mode, onChange, onSave, onFailure, onHandle, onSelection, attempt, fallback }: DesignCanvasViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<DesignCanvasHandle | null>(null);
   const lastEmitted = useRef(source);
@@ -93,6 +95,8 @@ export function DesignCanvasView({ t, source, loadImage, revision, title, mode, 
   // is still loading, so the mount reads this rather than a captured prop.
   const latestSource = useRef(source);
   latestSource.current = source;
+  const latestPage = useRef(page);
+  latestPage.current = page;
   const callbacks = useRef({ onChange, onSave, onFailure, onHandle, onSelection });
   callbacks.current = { onChange, onSave, onFailure, onHandle, onSelection };
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -113,6 +117,7 @@ export function DesignCanvasView({ t, source, loadImage, revision, title, mode, 
         const handle = await module.mountDesignCanvas({
           element,
           source: mountSource,
+          ...(latestPage.current === undefined ? {} : { page: latestPage.current }),
           loadImage,
           mode,
           onChange: (text) => {
@@ -142,6 +147,7 @@ export function DesignCanvasView({ t, source, loadImage, revision, title, mode, 
           setSnapshot(next);
           callbacks.current.onSelection(next.selection);
         });
+        if (latestPage.current !== undefined) void handle.setPage(latestPage.current);
         if (latestSource.current !== mountSource) {
           lastEmitted.current = latestSource.current;
           handle.setSource(latestSource.current);
@@ -176,6 +182,13 @@ export function DesignCanvasView({ t, source, loadImage, revision, title, mode, 
     handleRef.current?.setMode(mode);
   }, [mode]);
 
+  // A page switch prepares the engine's page; the snapshot follows it.
+  useEffect(() => {
+    const handle = handleRef.current;
+    if (handle === null || page === undefined) return;
+    void handle.setPage(page);
+  }, [page]);
+
   const ready = state.status === 'ready';
   const tools = TOOLS.map((tool) => (
     <Tooltip key={tool.value} label={t(tool.label)} side="top" portal>
@@ -194,7 +207,7 @@ export function DesignCanvasView({ t, source, loadImage, revision, title, mode, 
   return (
     <div className="art-canvas">
       <div className="art-canvas-stage">
-        <div className="art-canvas-mount" ref={mountRef} role="application" aria-label={title} tabIndex={0} hidden={state.status === 'failed'} data-ready={ready ? '1' : undefined} />
+        <div className="art-canvas-mount" ref={mountRef} role="application" aria-label={title} tabIndex={0} hidden={state.status === 'failed'} data-ready={ready ? '1' : undefined} data-testid="artifact-canvas-mount" data-page={snapshot?.pageName === undefined || snapshot.pageName === '' ? undefined : snapshot.pageName} />
         {ready ? null : <div className="art-canvas-fallback">{fallback}</div>}
         {state.status === 'loading' ? <div className="art-canvas-opening" role="status"><TextShimmer active>{t('canvas.opening')}</TextShimmer></div> : null}
         {ready && snapshot !== null && snapshot.rows.length === 0 ? <p className="art-canvas-empty">{t('canvas.empty')}</p> : null}

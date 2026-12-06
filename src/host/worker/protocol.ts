@@ -26,6 +26,8 @@ export interface WorkerRequest {
   targetPath?: string;
   /** The name, type, or text a node query looks for. */
   query?: string;
+  /** The page a request reads or renders, by name. The first page when omitted. */
+  page?: string;
 }
 
 /** One successful answer. */

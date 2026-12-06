@@ -300,7 +300,8 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   const [historyFailed, setHistoryFailed] = useState(false);
   const [historyLoading, setHistoryLoading] = useState(false);
   const [viewing, setViewing] = useState<ArtifactPayload | null>(null);
-  const [menu, setMenu] = useState<'export' | 'more' | 'version' | 'zoom' | null>(null);
+  const [menu, setMenu] = useState<'export' | 'more' | 'version' | 'zoom' | 'pages' | null>(null);
+  const [designPage, setDesignPage] = useState<string | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [transfer, setTransfer] = useState<TransferMode | null>(null);
   const [renameText, setRenameText] = useState('');
@@ -622,6 +623,10 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
   const type = payload.manifest.type;
   const text = viewing?.content ?? draft ?? payload.content;
   const readOnly = viewing !== null;
+  // A mockup can hold several named pages; the first is shown until another is picked.
+  const designPages = type === 'design' ? payload.designInfo?.pageNames ?? [] : [];
+  const activePage = designPage !== null && designPages.includes(designPage) ? designPage : designPages[0];
+  const pageSelection = designPages.length > 1 ? activePage : undefined;
   const version = viewing?.version ?? payload.version;
   const status = saving
     ? t('tab.saving')
@@ -768,6 +773,34 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
           </div>
         </div>
         <div className="art-actions art-editor-actions">
+          {pageSelection === undefined ? null : (
+            <Menu
+              open={menu === 'pages'}
+              onClose={() => setMenu(null)}
+              items={designPages.map((name) => ({ id: 'page:' + name, label: name }))}
+              onSelect={(value) => {
+                setMenu(null);
+                if (value.startsWith('page:')) setDesignPage(value.slice('page:'.length));
+              }}
+              align="end"
+              portal
+              autoFocus
+              anchor={
+                <Button
+                  size="sm"
+                  className="art-zoom-button"
+                  title={t('canvas.pages')}
+                  aria-label={t('canvas.pageMenu', { name: pageSelection })}
+                  aria-haspopup="menu"
+                  aria-expanded={menu === 'pages'}
+                  data-testid="artifact-design-page-menu"
+                  onClick={() => setMenu(menu === 'pages' ? null : 'pages')}
+                >
+                  {pageSelection}<IconChevronDownOutlineRegular size={12} />
+                </Button>
+              }
+            />
+          )}
           {type === 'doc' || type === 'sheet' ? null : (
             <SegmentedControl<Mode>
               id={'art-mode-' + id}
@@ -904,6 +937,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               ? <DesignCanvasView
                   t={t}
                   source={text}
+                  page={pageSelection}
                   loadImage={loadImage}
                   revision={'0:' + state.revision}
                   title={payload.manifest.title}
@@ -914,7 +948,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
                   onHandle={onCanvasHandle}
                   onSelection={onCanvasSelection}
                   attempt={canvasAttempt}
-                  fallback={<DesignView t={t} where={where} id={id} version={version} title={payload.manifest.title} />}
+                  fallback={<DesignView t={t} where={where} id={id} version={version} page={pageSelection} title={payload.manifest.title} />}
                 />
               : <PageFrame content={text} title={payload.manifest.title} frameTitle={t('tab.frameTitle', { title: payload.manifest.title })} dark={dark} zoom={pageZoom} onZoom={setPageZoom} onSelectionText={reportSelection} />
           ) : showEditor ? (

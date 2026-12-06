@@ -13,14 +13,15 @@ type State =
 /**
  * The rendered preview of a design. The PNG comes from the host, which
  * compiles and rasterizes the saved source; the browser never runs the engine.
- * @param props the translator, target, artifact, and version.
+ * @param props the translator, target, artifact, version, and page.
  * @returns the preview area.
  */
-export function DesignView({ t, where, id, version, title }: {
+export function DesignView({ t, where, id, version, page, title }: {
   t: Translator;
   where: Where;
   id: string;
   version: number;
+  page?: string;
   title: string;
 }) {
   const [state, setState] = useState<State>({ status: 'loading' });
@@ -30,7 +31,7 @@ export function DesignView({ t, where, id, version, title }: {
     const controller = new AbortController();
     setState({ status: 'loading' });
     api
-      .preview(where, id, version, controller.signal)
+      .preview(where, id, version, page, controller.signal)
       .then((preview) => {
         if (!controller.signal.aborted) setState({ status: 'ready', preview });
       })
@@ -38,7 +39,7 @@ export function DesignView({ t, where, id, version, title }: {
         if (!controller.signal.aborted) setState({ status: 'failed', message: describeFailure(t, error) });
       });
     return () => controller.abort();
-  }, [where.scope, where.workspaceId, id, version, attempt, t]);
+  }, [where.scope, where.workspaceId, id, version, page, attempt, t]);
 
   if (state.status === 'loading') {
     return <div className="art-state" role="status" aria-busy="true"><TextShimmer active>{t('preview.loading')}</TextShimmer></div>;

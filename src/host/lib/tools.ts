@@ -510,6 +510,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       'Read an artifact\'s current content and version, or an earlier version. Read before updating an artifact the user may have edited. Pass workspaceId for an artifact in another project.',
       'For a design, pass path to read one layer instead of reading the source: its type, name, parent, axis-aligned bounds, local geometry, layout, text, constraints, paint and effect summaries, and its serialized JSX. A frame carries its whole subtree in its JSX, so descend with path for a smaller layer. Read the layer before patching it. A path read carries no content.',
       'For a design, pass query to find layers by name or text substring, or by exact type. It returns up to 50 paths and a truncated flag; read one with path. Send path or query, not both.',
+      'A design with more than one page keeps each page under its own page name. Pass page to read layers from that page; paths and queries resolve on the first page when you omit it.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -520,6 +521,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         version: { type: 'integer', description: 'An earlier version to read. Omit for the current one.' },
         path: { type: 'string', minLength: 1, description: 'For a design, read only this layer by its dotted path from the outline, with its JSX and axis-aligned bounds. Send path or query, not both.' },
         query: { type: 'string', minLength: 1, description: 'For a design, find up to 50 layers whose name or text contains this text, or whose type matches it exactly. Read one result with path. Send path or query, not both.' },
+        page: { type: 'string', minLength: 1, description: 'For a design with more than one page, resolve path and query on this page by name. Defaults to the first page.' },
         outline: { type: 'boolean', description: 'For a design, include the layer outline with paths for artifact_patch, and for a one-layer artifact_preview or artifact_export. Defaults to false; set it when you plan to patch or inspect one layer.' },
         values: {
           type: 'object',
@@ -590,7 +592,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         const valuesBlock = valuesText(fields.sheetValues);
         const summaryLine = info.nodes === undefined
           ? ''
-          : `\n\nDesign: ${String(info.nodes)} nodes, ${String(info.pages)} page(s), fonts ${Array.isArray(info.fonts) && info.fonts.length > 0 ? info.fonts.map(String).join(', ') : 'none'}.`
+          : `\n\nDesign: ${String(info.nodes)} nodes, ${String(info.pages)} page${info.pages === 1 ? '' : 's'}${Array.isArray(info.pageNames) && info.pageNames.length > 1 ? ' (' + info.pageNames.map(String).join(', ') + ')' : ''}, fonts ${Array.isArray(info.fonts) && info.fonts.length > 0 ? info.fonts.map(String).join(', ') : 'none'}.`
             + (Array.isArray(info.warnings) && info.warnings.length > 0 ? `\nWarnings:\n${info.warnings.map((item) => `- ${String(item)}`).join('\n')}` : '');
         return [
           {
@@ -607,12 +609,13 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       const version = optionalInteger(fields, 'version');
       const layerPath = optionalString(fields, 'path');
       const query = optionalString(fields, 'query');
+      const page = optionalString(fields, 'page');
       if (layerPath !== undefined && query !== undefined) {
         throw new ArtifactError('artifact/bad-request', 'Send path or query, not both.');
       }
       const layerInput = layerPath !== undefined
-        ? { version, path: layerPath }
-        : query === undefined ? undefined : { version, query };
+        ? { version, page, path: layerPath }
+        : query === undefined ? undefined : { version, page, query };
       if (layerInput !== undefined) {
         const layer = await service.readNode(target, id, layerInput);
         const artifact = summary(layer.manifest, target);
@@ -634,7 +637,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         content: result.content,
         ...(info === undefined
           ? {}
-          : { designInfo: { pages: info.pages, nodes: info.nodes, types: info.types, fonts: info.fonts, warnings: info.warnings, ...(wantOutline ? { outline: info.outline ?? [] } : {}) } }),
+          : { designInfo: { pages: info.pages, pageNames: info.pageNames, nodes: info.nodes, types: info.types, fonts: info.fonts, warnings: info.warnings, ...(wantOutline ? { outline: info.outline ?? [] } : {}) } }),
         ...(workbook === undefined
           ? {}
           : { sheetInfo: sheetOverview(workbook).map((item) => ({ name: item.name, rows: item.rows, columns: item.columns, cells: item.cells, formulas: item.formulas })) }),
@@ -717,6 +720,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       'Apply one layer-level change without resending the whole source. Read the layer first, then send exactly one of patch or changes. patch replaces the layer with one complete JSX element. changes sets text, fill or stroke color, opacity, visibility, position, or size. Layout-owned geometry and paints other than exactly one solid are refused; use patch instead.',
       'Patch the one screen or component you are editing. Use artifact_update instead when most of the source changes, or when the design holds component instances, which a patch refuses because a patch save would downgrade them to plain frames.',
       'The whole design is re-serialized and validated before saving, and a stale baseVersion is refused like any other write. The result carries the fresh outline, so you can chain patches without re-reading.',
+      'A design with more than one page resolves targetPath on the first page, or on the page you name. Paths start at that page, not at the first one.',
     ].join('\n'),
     parameters: {
       type: 'object',
@@ -726,6 +730,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         id: { type: 'string', description: 'Design artifact id.' },
         baseVersion: { type: 'integer', description: 'The version your change is based on; a stale value is refused.' },
         targetPath: { type: 'string', description: 'The dotted path of the layer to replace, such as "0.1", from the outline in artifact_read or a previous patch.' },
+        page: { type: 'string', minLength: 1, description: 'For a design with more than one page, resolve targetPath on this page by name. Defaults to the first page.' },
         patch: { type: 'string', description: 'The complete Design JSX of one element, including the full subtree of the target. Exactly one root element.' },
         changes: {
           type: 'object', additionalProperties: false,
@@ -799,6 +804,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         baseVersion: requiredInteger(fields, 'baseVersion'),
         patch, changes,
         targetPath: requiredString(fields, 'targetPath'),
+        page: optionalString(fields, 'page'),
         source: { origin: 'agent', action: 'update', ...(exec.agent === undefined ? {} : { sessionId: exec.agent.id }) },
       });
       const info = (await service.read(target, id, manifest.version)).designInfo;
@@ -952,7 +958,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   const exportTool: ToolDefinition = {
     name: 'artifact_export',
     description:
-      'Write an artifact to a standalone file and return its path. A page exports as html; a doc exports as md, docx, or printable html; a design exports as png, svg, .fig, a self-contained view-only html viewer, or a smaller html page with an svg scene and selectable text, or tokens for a JSON file of the colors, type, and spacing it paints; a sheet exports as csv (one sheet, the first by default) or xlsx (every sheet). Pass path to export one design frame, component, or layer as png or svg at its own size.',
+      'Write an artifact to a standalone file and return its path. A page exports as html; a doc exports as md, docx, or printable html; a design exports as png, svg, .fig, a self-contained view-only html viewer, or a smaller html page with an svg scene and selectable text, or tokens for a JSON file of the colors, type, and spacing it paints; a sheet exports as csv (one sheet, the first by default) or xlsx (every sheet). Pass path to export one design frame, component, or layer as png or svg at its own size. With more than one page, pass page to export that page for png, svg, html-svg, and tokens; fig and html carry every page.',
     parameters: {
       type: 'object',
       additionalProperties: false,
@@ -961,6 +967,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
         version: { type: 'integer', minimum: 1, description: 'Saved version to export. Omit for the current version.' },
         sheet: { type: 'string', description: 'Sheet name for a CSV export. Defaults to the first sheet. XLSX exports every sheet.' },
         path: { type: 'string', description: 'Dotted layer path from the artifact_read outline, to export one design frame, component, or layer on its own. Works only with png and svg; SVG text does not wrap, so use artifact_preview to judge layout.' },
+        page: { type: 'string', minLength: 1, description: 'For a design with more than one page, export this page by name for png, svg, html-svg, and tokens. Defaults to the first page. fig and html always carry every page.' },
         workspaceId: WORKSPACE_PARAM },
     },
     output: {
@@ -971,7 +978,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
       const fields = fieldsOf(args);
       const id = requiredString(fields, 'id');
       const target = await targetFor(host, exec, id.startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
-      const file = await service.export(target, id, requiredFormat(fields), optionalInteger(fields, 'version'), optionalString(fields, 'sheet'), optionalString(fields, 'path'));
+      const file = await service.export(target, id, requiredFormat(fields), optionalInteger(fields, 'version'), optionalString(fields, 'sheet'), optionalString(fields, 'path'), optionalString(fields, 'page'));
       return { path: file.path, bytes: file.bytes };
     },
   };
@@ -1196,6 +1203,7 @@ export function createPreviewTool(host: ToolHost, services: PreviewServices): To
         version: { type: 'integer', minimum: 1, description: 'Saved version to render. Omit for the current version.' },
         content: { type: 'string', description: 'Complete Design JSX to render without saving, for a draft check. Takes precedence over id.' },
         path: { type: 'string', description: 'Dotted path from the draft overview or saved outline. Render one layer instead of the whole design.' },
+        page: { type: 'string', minLength: 1, description: 'For a design with more than one page, render this page by name. Defaults to the first page. A path resolves on that page.' },
         workspaceId: WORKSPACE_PARAM,
       },
     },
@@ -1282,6 +1290,7 @@ export function createPreviewTool(host: ToolHost, services: PreviewServices): To
       const content = optionalString(fields, 'content');
       const id = optionalString(fields, 'id');
       const path = optionalString(fields, 'path');
+      const page = optionalString(fields, 'page');
       if (content === undefined && id === undefined) {
         throw new ArtifactError('artifact/bad-request', 'Pass the design id to preview a saved design, or the complete content to preview a draft.');
       }
@@ -1293,13 +1302,13 @@ export function createPreviewTool(host: ToolHost, services: PreviewServices): To
         title = 'Draft mockup';
         const scope = id === undefined ? undefined : scopeOfId(id);
         const target = scope === undefined ? undefined : await targetFor(host, exec, scope, optionalString(fields, 'workspaceId'));
-        preview = await service.previewSource(content, path, target, scope === undefined ? undefined : id);
+        preview = await service.previewSource(content, path, target, scope === undefined ? undefined : id, page);
       } else {
         const target = await targetFor(host, exec, String(id).startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
         const manifest = await service.store.manifest(await service.root(target, String(id)), String(id));
         version = optionalInteger(fields, 'version') ?? manifest.version;
         title = manifest.title;
-        preview = await service.preview(target, String(id), version, path);
+        preview = await service.preview(target, String(id), version, path, page);
       }
       const refs = await services.attachments.saveImages([
         {

@@ -182,8 +182,8 @@ export const api = {
     call('export', { ...fields(where), id, format, version }, isExported),
   printable: (where: Where, id: string, version?: number) => call('printable', { ...fields(where), id, version }, isPrintable),
   asset: (where: Where, id: string, hash: string) => call('asset', { ...fields(where), id, hash }, isAsset),
-  preview: (where: Where, id: string, version?: number, signal?: AbortSignal) =>
-    call('preview', { ...fields(where), id, ...(version === undefined ? {} : { version }) }, isPreview, signal),
+  preview: (where: Where, id: string, version?: number, page?: string, signal?: AbortSignal) =>
+    call('preview', { ...fields(where), id, ...(version === undefined ? {} : { version }), ...(page === undefined ? {} : { page }) }, isPreview, signal),
 };
 
 /**

@@ -134,6 +134,8 @@ export type DesignOutlineRow = {
 /** What a rendered design reports about its own scene graph. */
 export interface DesignInfo {
   pages: number;
+  /** The page names in source order. */
+  pageNames: string[];
   nodes: number;
   types: Record<string, number>;
   fonts: string[];
@@ -229,6 +231,8 @@ export function isDesignInfo(value: unknown): value is DesignInfo {
   const record: Record<string, unknown> = { ...value };
   return (
     typeof record.pages === 'number' &&
+    Array.isArray(record.pageNames) &&
+    record.pageNames.every((name) => typeof name === 'string') &&
     typeof record.nodes === 'number' &&
     record.types !== null &&
     typeof record.types === 'object' &&
