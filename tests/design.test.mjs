@@ -10,6 +10,7 @@ import { DesignRenderer } from '../dist/host/lib/design-render.js';
 import { ArtifactError } from '../dist/host/lib/errors.js';
 import { createHandler } from '../dist/host/lib/rpc.js';
 import { createPreviewTool, createTools } from '../dist/host/lib/tools.js';
+import { readDesignTokens } from '@open-pencil/core/io/formats/design-tokens';
 
 const WORKSPACE_BASE = 'artifacts/workspaces';
 const DESIGN = '<Frame name="Card" w={320} p={24} bg="#ffffff" rounded={16} flex="col" gap={8}><Text size={24} weight={700} color="#111111">Quarterly</Text><Text size={14} color="#666666">Revenue is up.</Text></Frame>';
@@ -1164,6 +1165,34 @@ test('FEAT-016 AC-008: fig import stores image assets', async () => {
   const imported = await service.importDesign(target, { path: fig.path, source: agent });
   assert.deepEqual(await fs.readFile(path.join(dirOf(home, imported.id), 'assets', asset.hash)), ASSET_PNG);
   assert.ok(!(await service.read(target, imported.id)).designInfo.warnings.some((warning) => warning.includes('Image asset')));
+});
+
+test('FEAT-017 AC-003: a mockup exports the colors, type, and spacing its visible layers paint', async () => {
+  const source = '<Frame name="Card" w={320} p={24} bg="#ffffff" flex="col" gap={8}><Text size={24} weight={700} color="#111111">Quarterly</Text><Text size={14} color="#666666">Revenue is up.</Text><Frame name="Hidden" visible={false} w={40} h={40} bg="#ff0000" /></Frame>';
+  const { service, target } = await fixture();
+  const created = await service.create(target, { type: 'design', title: 'Card', content: source, source: agent });
+  const file = await service.export(target, created.id, 'tokens');
+  assert.equal(file.mediaType, 'application/json');
+  assert.match(file.fileName, /^card-v1-.*\.json$/);
+  const text = Buffer.from(file.data, 'base64').toString('utf8');
+  const document = JSON.parse(text);
+  assert.ok(document.color['surface-ffffff'], 'the card fill is exported');
+  assert.ok(document.color['text-111111'] && document.color['text-666666'], 'both text colors are exported');
+  assert.equal(document.color['surface-ff0000'], undefined, 'a hidden layer contributes no color');
+  assert.deepEqual(Object.keys(document.type).filter((key) => key !== '$type'), ['inter-14-400', 'inter-24-700']);
+  assert.equal(document.space['gap-8'].$value.unit, 'px');
+  assert.equal(document.space['padding-24'].$value.value, 24);
+  const bundle = readDesignTokens([{ path: 'tokens.json', text }]);
+  assert.deepEqual(bundle.issues, []);
+  assert.equal(bundle.composites.length, 2, 'the two text styles read back as typography tokens');
+});
+
+test('FEAT-017 AC-004: tokens export only a whole mockup, never a document or one layer', async () => {
+  const { service, target } = await fixture();
+  const design = await service.create(target, { type: 'design', title: 'Card', content: DESIGN, source: agent });
+  const doc = await service.create(target, { type: 'doc', title: 'Doc', content: '# x', source: agent });
+  await assert.rejects(service.export(target, doc.id, 'tokens'), (error) => error.code === 'artifact/unsupported-format');
+  await assert.rejects(service.export(target, design.id, 'tokens', undefined, undefined, '0'), (error) => error.code === 'artifact/bad-request');
 });
 
 test('FEAT-016 AC-009: fig import skips an oversized image and warns it is missing', async () => {

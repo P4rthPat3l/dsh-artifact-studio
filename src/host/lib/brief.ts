@@ -139,7 +139,7 @@ Call this artifact a mockup when you talk to the user. The tools still take type
 - Before patching a layer, read that one layer with artifact_read path: it returns the layer's JSX and axis-aligned bounds; a frame carries its whole subtree in its JSX, so descend with path for a smaller layer Call artifact_read query to find a deep layer by name, type, or text, then read one match with path.
 - Before saving, call artifact_preview with the complete \`content\` and no id or path. If the draft is in a file, read it directly with \`fs.readFile(path, "utf8")\` in run_code rather than rebuilding it from a text reader that may truncate. Confirm the preview says "unsaved draft".
 - Use the draft overview for composition. It lists named frame paths. Pass a listed path with the same complete content to check a frame at readable size. Call a preview full-size only if it reports scale: 1. For saved designs, call artifact_read with outline: true for paths. If a saved crop still downscales, export that path as PNG.
-- Export is PNG, SVG, \`.fig\`, a self-contained HTML viewer, or a smaller HTML/SVG viewer with selectable text. A \`.fig\` opens in OpenPencil or Figma. If the user supplies a \`.fig\` file, use artifact_import instead of recreating it from a description.
+- Export is PNG, SVG, \`.fig\`, a self-contained HTML viewer, a smaller HTML/SVG viewer with selectable text, or a DTCG JSON file of the colors, type, and spacing the mockup paints (format tokens). A \`.fig\` opens in OpenPencil or Figma. If the user supplies a \`.fig\` file, use artifact_import instead of recreating it from a description.
 
 ## Common alignment patterns
 

@@ -15,6 +15,8 @@ import { getTextMeasurer, installTextMeasurer, layoutAuthoredNodes } from '@open
 import type { DesignInfo, DesignNodeInfo, DesignNodeMatch, DesignOutlineRow } from '../../contract.js';
 import { BUNDLED_FAMILIES, aliasUnbundledFamilies } from '../../fonts.js';
 import { withFillAlpha } from '../../svg-fills.js';
+import { designTokenDocument } from '../../design-tokens.js';
+import type { TokenUsage } from '../../design-tokens.js';
 import { bundledIconProvider } from '../../icon-set.js';
 import { descendants, isNodeVisible } from '../../scene-walk.js';
 import { buildPageModel, colorHex } from './page-model.js';
@@ -744,6 +746,45 @@ function pngSize(bytes: Uint8Array): { width: number; height: number } {
   return { width: view.getUint32(16), height: view.getUint32(20) };
 }
 
+/** Layer types whose fill is vector artwork, which a token export names `other`. */
+const VECTOR_TYPES: ReadonlySet<string> = new Set(['VECTOR', 'BOOLEAN_OPERATION', 'LINE', 'STAR', 'POLYGON']);
+
+/**
+ * The colors, text styles, and spacing the visible layers use, for a token export.
+ * A layer under a hidden frame contributes nothing, so review notes never leak.
+ * @param graph the graph.
+ * @param page the page node.
+ * @returns the usage.
+ */
+function tokenUsageOf(graph: SceneGraph, page: SceneNode): TokenUsage {
+  const usage: TokenUsage = { colors: [], texts: [], spaces: [] };
+  for (const node of descendants(graph, page)) {
+    if (!isNodeVisible(graph, node)) continue;
+    const role = node.type === 'TEXT' ? 'text' : VECTOR_TYPES.has(String(node.type)) ? 'other' : 'surface';
+    for (const fill of node.fills) {
+      if (fill.visible && fill.type === 'SOLID') usage.colors.push({ role, r: fill.color.r, g: fill.color.g, b: fill.color.b, alpha: fill.opacity });
+    }
+    for (const stroke of node.strokes) {
+      if (stroke.visible && stroke.type === 'SOLID') usage.colors.push({ role: 'border', r: stroke.color.r, g: stroke.color.g, b: stroke.color.b, alpha: stroke.opacity });
+    }
+    for (const effect of node.effects) {
+      if (effect.visible && (effect.type === 'DROP_SHADOW' || effect.type === 'INNER_SHADOW')) {
+        usage.colors.push({ role: 'shadow', r: effect.color.r, g: effect.color.g, b: effect.color.b, alpha: effect.color.a });
+      }
+    }
+    if (node.type === 'TEXT') {
+      usage.texts.push({ family: node.fontFamily, size: node.fontSize, weight: node.fontWeight, letterSpacing: node.letterSpacing, lineHeight: node.lineHeight });
+    }
+    if (node.layoutMode !== 'NONE') {
+      if (node.itemSpacing > 0) usage.spaces.push({ kind: 'gap', value: node.itemSpacing });
+      for (const value of [node.paddingTop, node.paddingRight, node.paddingBottom, node.paddingLeft]) {
+        if (value > 0) usage.spaces.push({ kind: 'padding', value });
+      }
+    }
+  }
+  return usage;
+}
+
 /**
  * Rasterize nodes, scaled down when the selection is wider or taller than the cap.
  * @param compiled the graph.
@@ -833,6 +874,10 @@ async function handle(source: string, request: WorkerRequest): Promise<WorkerRes
       const size = pngSize(png.bytes);
       return { ok: true, info, ...named, mediaType: 'image/png', data: Buffer.from(png.bytes).toString('base64'), ...size, scale: png.scale };
     }
+    if (request.format === 'tokens') {
+      const document = designTokenDocument(tokenUsageOf(compiled.graph, compiled.page));
+      return { ok: true, info, mediaType: 'application/json', data: Buffer.from(JSON.stringify(document, null, 2), 'utf8').toString('base64') };
+    }
     if (request.format === 'fig') {
       const bytes = await exportFigFile(compiled.graph);
       return { ok: true, info, mediaType: 'application/octet-stream', data: Buffer.from(bytes).toString('base64') };
@@ -880,7 +925,7 @@ async function readRequest(): Promise<WorkerRequest> {
     source: fields.source,
     ...(Array.isArray(fields.images) ? { images: fields.images.filter((item): item is { hash: string; bytes: string } => item !== null && typeof item === 'object' && typeof item.hash === 'string' && typeof item.bytes === 'string') } : {}),
     ...(typeof fields.maxSide === 'number' ? { maxSide: fields.maxSide } : {}),
-    ...(fields.format === 'png' || fields.format === 'svg' || fields.format === 'fig' || fields.format === 'html-svg' ? { format: fields.format } : {}),
+    ...(fields.format === 'png' || fields.format === 'svg' || fields.format === 'fig' || fields.format === 'html-svg' || fields.format === 'tokens' ? { format: fields.format } : {}),
     ...(typeof fields.bytes === 'string' ? { bytes: fields.bytes } : {}),
     ...(typeof fields.patch === 'string' ? { patch: fields.patch } : {}),
     ...(fields.changes === undefined ? {} : { changes: fields.changes }),

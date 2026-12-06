@@ -4,7 +4,7 @@ import type { DesignInfo, DesignNodeInfo, DesignNodeMatch } from '../../contract
 type WorkerAction = 'inspect' | 'preview' | 'export' | 'import-fig' | 'patch' | 'node';
 
 /** Formats a design export can produce. */
-export type WorkerFormat = 'png' | 'svg' | 'fig' | 'html-svg';
+export type WorkerFormat = 'png' | 'svg' | 'fig' | 'html-svg' | 'tokens';
 
 /** One request to the renderer child. */
 export interface WorkerRequest {

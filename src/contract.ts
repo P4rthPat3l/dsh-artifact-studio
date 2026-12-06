@@ -19,14 +19,14 @@ export type Scope = (typeof SCOPES)[number];
 export const TRANSFER_MODES = ['copy', 'move'] as const;
 export type TransferMode = (typeof TRANSFER_MODES)[number];
 
-export const EXPORT_FORMATS = ['html', 'md', 'docx', 'png', 'svg', 'fig', 'html-svg', 'csv', 'xlsx'] as const;
+export const EXPORT_FORMATS = ['html', 'md', 'docx', 'png', 'svg', 'fig', 'html-svg', 'csv', 'xlsx', 'tokens'] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 /** Which exporters each type supports. */
 export const FORMATS_BY_TYPE: Readonly<Record<ArtifactType, readonly ExportFormat[]>> = {
   page: ['html'],
   doc: ['md', 'docx', 'html'],
-  design: ['png', 'svg', 'fig', 'html', 'html-svg'],
+  design: ['png', 'svg', 'fig', 'html', 'html-svg', 'tokens'],
   sheet: ['csv', 'xlsx'],
 };
 

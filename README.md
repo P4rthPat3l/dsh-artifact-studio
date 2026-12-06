@@ -74,7 +74,7 @@ The screenshots use a sample checkout project. Its numbers and names are illustr
 | Page | `content/index.html` | Sandboxed HTML preview and code editor | HTML |
 | Document | `content/document.md` | Rich text editor | Markdown, Word, HTML |
 | Spreadsheet | `content/sheet.json` | Grid with a formula bar | CSV, XLSX |
-| Mockup | `content/design.jsx` | Canvas with inspector | PNG, SVG, .fig, HTML viewer, HTML with text |
+| Mockup | `content/design.jsx` | Canvas with inspector | PNG, SVG, .fig, HTML viewer, HTML with text, tokens |
 
 ### Pages
 

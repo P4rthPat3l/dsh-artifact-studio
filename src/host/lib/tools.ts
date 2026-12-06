@@ -952,12 +952,12 @@ export function createTools(host: ToolHost): ToolDefinition[] {
   const exportTool: ToolDefinition = {
     name: 'artifact_export',
     description:
-      'Write an artifact to a standalone file and return its path. A page exports as html; a doc exports as md, docx, or printable html; a design exports as png, svg, .fig, a self-contained view-only html viewer, or a smaller html page with an svg scene and selectable text; a sheet exports as csv (one sheet, the first by default) or xlsx (every sheet). Pass path to export one design frame, component, or layer as png or svg at its own size.',
+      'Write an artifact to a standalone file and return its path. A page exports as html; a doc exports as md, docx, or printable html; a design exports as png, svg, .fig, a self-contained view-only html viewer, or a smaller html page with an svg scene and selectable text, or tokens for a JSON file of the colors, type, and spacing it paints; a sheet exports as csv (one sheet, the first by default) or xlsx (every sheet). Pass path to export one design frame, component, or layer as png or svg at its own size.',
     parameters: {
       type: 'object',
       additionalProperties: false,
       required: ['id', 'format'],
-      properties: { id: { type: 'string' }, format: { type: 'string', enum: ['html', 'md', 'docx', 'png', 'svg', 'fig', 'html-svg', 'csv', 'xlsx'] },
+      properties: { id: { type: 'string' }, format: { type: 'string', enum: ['html', 'md', 'docx', 'png', 'svg', 'fig', 'html-svg', 'csv', 'xlsx', 'tokens'] },
         version: { type: 'integer', minimum: 1, description: 'Saved version to export. Omit for the current version.' },
         sheet: { type: 'string', description: 'Sheet name for a CSV export. Defaults to the first sheet. XLSX exports every sheet.' },
         path: { type: 'string', description: 'Dotted layer path from the artifact_read outline, to export one design frame, component, or layer on its own. Works only with png and svg; SVG text does not wrap, so use artifact_preview to judge layout.' },

@@ -42,10 +42,11 @@ const MEDIA_TYPES: Readonly<Record<ExportFormat, string>> = {
   fig: 'application/octet-stream',
   csv: 'text/csv',
   xlsx: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  tokens: 'application/json',
 };
 
 /** The file extension of a format whose id is not its extension. */
-const EXTENSIONS: Readonly<Partial<Record<ExportFormat, string>>> = { 'html-svg': 'html' };
+const EXTENSIONS: Readonly<Partial<Record<ExportFormat, string>>> = { 'html-svg': 'html', tokens: 'json' };
 
 const MARKED_TYPES: ReadonlySet<string> = new Set([
   'blockquote', 'br', 'checkbox', 'code', 'codespan', 'def', 'del', 'em', 'escape', 'heading', 'hr', 'html',
@@ -501,7 +502,7 @@ export async function writeExport(
       const model = await designs.pageModel(content, images);
       data = await buildSvgViewerHtml({ title: manifest.title, model });
       mediaType = 'text/html';
-    } else if (format === 'png' || format === 'svg' || format === 'fig') {
+    } else if (format === 'png' || format === 'svg' || format === 'fig' || format === 'tokens') {
       const rendered = await designs.exportContent(content, format, layerPath, images);
       data = rendered.bytes;
       mediaType = rendered.mediaType;

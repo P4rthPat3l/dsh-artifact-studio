@@ -474,7 +474,7 @@ Status: **Inferred**. The files exist, the typecheck is clean, and 159 tests pas
 
 Status: **Inferred** (implemented, uncommitted)
 
-`artifact_create` and `artifact_update` accept `type: "design"`. `artifact_read` returns the source plus `designInfo`; with `path` it returns one layer's `DesignNodeInfo` and with `query` up to 50 `DesignNodeMatch` rows, both without `content` and neither one using the summary cache. `artifact_list` accepts `type: "design"`. `artifact_export` accepts `png`, `svg`, and `fig`. `artifact_export` and `artifact_preview` accept a dotted layer `path` from the outline to render one frame, component, or layer; a layer export is `png` or `svg`, because the other formats carry the whole design.
+`artifact_create` and `artifact_update` accept `type: "design"`. `artifact_read` returns the source plus `designInfo`; with `path` it returns one layer's `DesignNodeInfo` and with `query` up to 50 `DesignNodeMatch` rows, both without `content` and neither one using the summary cache. `artifact_list` accepts `type: "design"`. `artifact_export` accepts `png`, `svg`, `fig`, and `tokens`, where `tokens` is a DTCG JSON file of the colors, type, and spacing the visible layers paint ([FEAT-017](FEAT-017-design-tokens-export.md)). `artifact_export` and `artifact_preview` accept a dotted layer `path` from the outline to render one frame, component, or layer; a layer export is `png` or `svg`, because the other formats carry the whole design.
 
 ```ts
 interface DesignInfo {
