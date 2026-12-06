@@ -49,6 +49,7 @@ type State = { status: 'loading' } | { status: 'ready' } | { status: 'failed' };
 export interface DesignCanvasViewProps {
   t: Translator;
   source: string;
+  loadImage: (hash: string) => Promise<Uint8Array | null>;
   revision: string;
   title: string;
   mode: CanvasMode;
@@ -84,7 +85,7 @@ const TOOLS: ReadonlyArray<{ value: CanvasTool; label: string; icon: ReactNode }
  * @param props the source, revision, mode, and callbacks.
  * @returns the canvas, dock, and stage overlays.
  */
-export function DesignCanvasView({ t, source, revision, title, mode, onChange, onSave, onFailure, onHandle, onSelection, attempt, fallback }: DesignCanvasViewProps) {
+export function DesignCanvasView({ t, source, loadImage, revision, title, mode, onChange, onSave, onFailure, onHandle, onSelection, attempt, fallback }: DesignCanvasViewProps) {
   const mountRef = useRef<HTMLDivElement | null>(null);
   const handleRef = useRef<DesignCanvasHandle | null>(null);
   const lastEmitted = useRef(source);
@@ -112,6 +113,7 @@ export function DesignCanvasView({ t, source, revision, title, mode, onChange, o
         const handle = await module.mountDesignCanvas({
           element,
           source: mountSource,
+          loadImage,
           mode,
           onChange: (text) => {
             lastEmitted.current = text;

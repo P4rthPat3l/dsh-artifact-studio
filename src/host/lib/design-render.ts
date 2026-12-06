@@ -24,7 +24,7 @@ export const PREVIEW_MAX_SIDE = 1600;
  * Bumped when the worker changes the preview or summary, so cached results
  * cannot outlive the worker that produced them.
  */
-export const DESIGN_RENDER_VERSION = 5;
+export const DESIGN_RENDER_VERSION = 6;
 
 const WORKER = fileURLToPath(new URL('../worker/design-worker.js', import.meta.url));
 const PLUGIN_ROOT = fileURLToPath(new URL('../../../', import.meta.url));
@@ -120,6 +120,10 @@ function isResponse(value: unknown): value is WorkerResponse {
   return fields.ok === true && isInfo(fields.info);
 }
 
+function encodeImages(images: DesignImage[]): Array<{ hash: string; bytes: string }> {
+  return images.map((image) => ({ hash: image.hash, bytes: image.bytes.toString('base64') }));
+}
+
 /** One preview image and its summary. */
 export interface RenderedPreview {
   bytes: Buffer;
@@ -139,10 +143,13 @@ export interface RenderedExport {
   name?: string;
 }
 
+export interface DesignImage { hash: string; bytes: Buffer }
+
 /** One .fig import: the stored Design JSX source and its summary. */
 export interface ImportedFig {
   source: string;
   info: DesignInfo;
+  images: DesignImage[];
 }
 
 /** One patch: the stored Design JSX source that results, and its summary. */
@@ -165,8 +172,8 @@ export class DesignRenderer {
    * @param source the Design JSX source.
    * @returns the summary.
    */
-  async inspect(source: string): Promise<DesignInfo> {
-    return (await this.request(source, { action: 'inspect' })).info;
+  async inspect(source: string, images: DesignImage[] = []): Promise<DesignInfo> {
+    return (await this.request(source, { action: 'inspect', images: encodeImages(images) })).info;
   }
 
   /**
@@ -175,8 +182,8 @@ export class DesignRenderer {
    * @param targetPath the dotted layer path from the page.
    * @returns the layer summary.
    */
-  async readNode(source: string, targetPath: string): Promise<DesignNodeInfo> {
-    const response = await this.request(source, { action: 'node', targetPath });
+  async readNode(source: string, targetPath: string, images: DesignImage[] = []): Promise<DesignNodeInfo> {
+    const response = await this.request(source, { action: 'node', targetPath, images: encodeImages(images) });
     if (response.node === undefined) {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer.');
     }
@@ -189,8 +196,8 @@ export class DesignRenderer {
    * @param query the name or text substring, or the exact type.
    * @returns the matches and whether more exist.
    */
-  async queryNodes(source: string, query: string): Promise<{ matches: DesignNodeMatch[]; truncated: boolean }> {
-    const response = await this.request(source, { action: 'node', query });
+  async queryNodes(source: string, query: string, images: DesignImage[] = []): Promise<{ matches: DesignNodeMatch[]; truncated: boolean }> {
+    const response = await this.request(source, { action: 'node', query, images: encodeImages(images) });
     if (response.matches === undefined) {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no layer matches.');
     }
@@ -204,8 +211,8 @@ export class DesignRenderer {
    * @param layerPath the dotted layer path to render instead of the whole design.
    * @returns the image and summary.
    */
-  async preview(source: string, maxSide: number, layerPath?: string): Promise<RenderedPreview> {
-    const response = await this.request(source, { action: 'preview', maxSide, ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
+  async preview(source: string, maxSide: number, layerPath?: string, images: DesignImage[] = []): Promise<RenderedPreview> {
+    const response = await this.request(source, { action: 'preview', maxSide, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
     if (typeof response.data !== 'string' || typeof response.width !== 'number' || typeof response.height !== 'number' || typeof response.scale !== 'number') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no image.');
     }
@@ -226,8 +233,8 @@ export class DesignRenderer {
    * @param layerPath the dotted layer path to export instead of the whole design.
    * @returns the file bytes and media type.
    */
-  async exportContent(source: string, format: WorkerFormat, layerPath?: string): Promise<RenderedExport> {
-    const response = await this.request(source, { action: 'export', format, ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
+  async exportContent(source: string, format: WorkerFormat, layerPath?: string, images: DesignImage[] = []): Promise<RenderedExport> {
+    const response = await this.request(source, { action: 'export', format, images: encodeImages(images), ...(layerPath === undefined ? {} : { targetPath: layerPath }) });
     if (typeof response.data !== 'string' || typeof response.mediaType !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no file.');
     }
@@ -249,7 +256,7 @@ export class DesignRenderer {
     if (typeof response.source !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no source.');
     }
-    return { source: response.source, info: response.info };
+    return { source: response.source, info: response.info, images: (response.images ?? []).map((image) => ({ hash: image.hash, bytes: Buffer.from(image.bytes, 'base64') })) };
   }
 
   /**
@@ -258,8 +265,8 @@ export class DesignRenderer {
    * @param input the target path and replacement JSX or property changes.
    * @returns the patched source and its summary.
    */
-  async patch(source: string, input: { targetPath: string; patch?: string; changes?: DesignNodeChanges }): Promise<PatchedDesign> {
-    const response = await this.request(source, { action: 'patch', ...input });
+  async patch(source: string, input: { targetPath: string; patch?: string; changes?: DesignNodeChanges }, images: DesignImage[] = []): Promise<PatchedDesign> {
+    const response = await this.request(source, { action: 'patch', ...input, images: encodeImages(images) });
     if (typeof response.source !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no patched source.');
     }
@@ -272,8 +279,8 @@ export class DesignRenderer {
    * @param source the Design JSX source.
    * @returns the page model.
    */
-  async pageModel(source: string): Promise<SvgPageModel> {
-    const response = await this.request(source, { action: 'export', format: 'html-svg' });
+  async pageModel(source: string, images: DesignImage[] = []): Promise<SvgPageModel> {
+    const response = await this.request(source, { action: 'export', format: 'html-svg', images: encodeImages(images) });
     if (typeof response.data !== 'string') {
       throw new ArtifactError('artifact/design-render-failed', 'The design renderer returned no page model.');
     }

@@ -25,7 +25,7 @@ import { DOC_CSP, DOC_STYLE, PAGE_CSP, PRINT_CSP, composePage, escapeHtml } from
 import { SheetError, effectiveTextColor, evaluateWorkbook, parseRangeRef, parseSheetWorkbook, sheetOf, sheetTable, sheetToCsv } from '../../sheet/index.js';
 import type { CellRange, SheetTable, SheetWorkbook } from '../../sheet/index.js';
 import { workbookToXlsx } from './xlsx.js';
-import type { DesignRenderer } from './design-render.js';
+import type { DesignImage, DesignRenderer } from './design-render.js';
 import { ArtifactError } from './errors.js';
 import { buildSvgViewerHtml } from './svg-viewer.js';
 import { buildViewerHtml } from './viewer.js';
@@ -471,6 +471,7 @@ export async function writeExport(
   designs?: DesignRenderer,
   sheet?: string,
   layerPath?: string,
+  images: DesignImage[] = [],
 ): Promise<ExportedFile> {
   if (!FORMATS_BY_TYPE[manifest.type].includes(format)) {
     throw new ArtifactError('artifact/unsupported-format', `A ${manifest.type} cannot be exported as ${format}.`, {
@@ -493,15 +494,15 @@ export async function writeExport(
       throw new ArtifactError('artifact/design-unavailable', 'The design renderer is not available.', {});
     }
     if (format === 'html') {
-      const scene = await designs.exportContent(content, 'fig');
+      const scene = await designs.exportContent(content, 'fig', undefined, images);
       data = await buildViewerHtml({ title: manifest.title, fig: scene.bytes });
       mediaType = 'text/html';
     } else if (format === 'html-svg') {
-      const model = await designs.pageModel(content);
+      const model = await designs.pageModel(content, images);
       data = await buildSvgViewerHtml({ title: manifest.title, model });
       mediaType = 'text/html';
     } else if (format === 'png' || format === 'svg' || format === 'fig') {
-      const rendered = await designs.exportContent(content, format, layerPath);
+      const rendered = await designs.exportContent(content, format, layerPath, images);
       data = rendered.bytes;
       mediaType = rendered.mediaType;
       layerName = rendered.name;

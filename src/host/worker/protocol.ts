@@ -12,6 +12,7 @@ export interface WorkerRequest {
   nonce: string;
   action: WorkerAction;
   source: string;
+  images?: Array<{ hash: string; bytes: string }>;
   /** Longest side of a preview, in pixels. Zero means the design's own size. */
   maxSide?: number;
   format?: WorkerFormat;
@@ -31,6 +32,7 @@ export interface WorkerRequest {
 export interface WorkerSuccess {
   ok: true;
   info: DesignInfo;
+  images?: Array<{ hash: string; bytes: string }>;
   mediaType?: string;
   data?: string;
   width?: number;

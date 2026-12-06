@@ -122,6 +122,7 @@ Tools read and write the same files the panel uses. They default to the session'
 | `artifact_list` | List artifacts in a project or the library. |
 | `artifact_export` | Write a standalone file in one supported format, or one mockup layer as PNG or SVG. |
 | `artifact_import` | Import a `.fig` file as a mockup. |
+| `artifact_asset` | Copy a workspace raster image into a mockup and return its image fill. |
 | `artifact_delete` | Move an artifact to the trash. |
 | `artifact_preview` | Render a mockup, or one layer at its own size, and return the image to the model. |
 | `artifact_brief` | Read the technical guide for one artifact type, with optional recipe guidance. |
@@ -190,7 +191,7 @@ Several tabs can show one artifact. They share the draft and serialize saves. Th
 - Every artifact is a local file under `$DSH_HOME`. The plugin sends no telemetry and needs no account.
 - A page preview runs with `sandbox="allow-scripts"` and no `allow-same-origin`, under a CSP that blocks network requests. Browser storage APIs throw.
 - Mockup compilation runs in a separate Node process under the permission model: it reads only the plugin package and its installed modules, with no network, no file writes, and no child processes. A 20 second deadline stops a hung source.
-- The canvas engine, icon set, and fonts are served from a fixed list of local assets. Artifact content is never served from that route, and rendering an artifact makes no network request.
+- The canvas engine, icon set, and fonts are served from a fixed list of local assets. Artifact content is never served from that route. An exported artifact makes no network request; the panel reads stored image bytes from the artifact's own authenticated route.
 - Gallery covers are scriptless, opaque-origin frames with scripts and inline handlers stripped.
 - A selection quoted from a page preview is accepted only when the message comes from that frame.
 - Library artifacts are shared across projects. Workspace artifacts stay in their workspace.

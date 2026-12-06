@@ -178,6 +178,7 @@ export interface DesignCanvasOptions {
   element: HTMLElement;
   source: string;
   mode: CanvasMode;
+  loadImage?: (hash: string) => Promise<Uint8Array | null>;
   onChange(source: string): void;
   onSave(): void;
   onFailure?(message: string): void;
@@ -298,8 +299,13 @@ async function readInterFace(file: string): Promise<ArrayBuffer> {
  * @param source the Design JSX source.
  * @returns the graph and page.
  */
-async function compile(source: string): Promise<Compiled> {
+async function compile(source: string, loadImage?: (hash: string) => Promise<Uint8Array | null>): Promise<Compiled> {
   const graph = new SceneGraph();
+  if (loadImage !== undefined) {
+    const hashes = [...new Set(source.match(/[0-9a-f]{40}/g) ?? [])];
+    const images = await Promise.all(hashes.map(async (hash) => ({ hash, bytes: await loadImage(hash) })));
+    for (const image of images) if (image.bytes !== null) graph.images.set(image.hash, image.bytes);
+  }
   await designJSXRenderer(
     bundledIconProvider(async () => {
       const response = await fetch(assetUrl('icons.json'));
@@ -360,7 +366,7 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   await getCanvasKit({ locateFile: (file) => assetUrl(file) });
   fontManager.setBundledFontLocator((file) => assetUrl('fonts/' + file));
   await loadExtraFonts();
-  let compiled = await compile(options.source);
+  let compiled = await compile(options.source, options.loadImage);
   await aliasUnbundledFamilies(compiled.graph, compiled.page, readInterFace);
   let linkedLayers = hasLinkedLayers(compiled.graph, compiled.page);
 
@@ -497,13 +503,15 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
   element.addEventListener('keydown', onKeyDown);
   element.addEventListener('pointerdown', focus);
 
+  let sourceRevision = 0;
   return {
     setSource(source: string): void {
+      const revision = ++sourceRevision;
       void (async () => {
         try {
-          const next = await compile(source);
+          const next = await compile(source, options.loadImage);
           await aliasUnbundledFamilies(next.graph, next.page, readInterFace);
-          if (destroyed) return;
+          if (destroyed || revision !== sourceRevision) return;
           compiled = next;
           linkedLayers = hasLinkedLayers(next.graph, next.page);
           lastEmitted = source;
@@ -512,7 +520,7 @@ export async function mountDesignCanvas(options: DesignCanvasOptions): Promise<D
           lastFit = true;
           bridge.notify();
         } catch (error) {
-          if (!destroyed) options.onFailure?.(messageOf(error));
+          if (!destroyed && revision === sourceRevision) options.onFailure?.(messageOf(error));
         }
       })();
     },

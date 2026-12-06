@@ -109,7 +109,7 @@ The agent writes Design JSX once and saves it as a versioned artifact. The user 
 
 ### Excluded
 
-- Component authoring, variables, page navigation, image fills, and masks in the properties panel. The panel covers geometry, appearance, basic text properties, and paint, stroke, effect, and corner editing.
+- Component authoring, variables, page navigation, image fills, and masks in the properties panel. The panel covers geometry, appearance, basic text properties, and paint, stroke, effect, and corner editing. Image asset support is documented in [FEAT-016](<FEAT-016-images-and-assets.md>).
 - Icon sets other than Material Design Icons, and network icon search. The picker is not in the canvas; the agent authors `mdi:` names.
 - Font families other than Inter, Noto Naskh Arabic, and Roboto. Families outside that set still warn and substitute.
 - Editing a saved version in place. An old version opens in the canvas in View, with no Edit, inspector, or Save.

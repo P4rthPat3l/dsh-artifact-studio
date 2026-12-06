@@ -3,8 +3,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { CONTENT_FILE, ID_PATTERN, MAX_LIST_LIMIT, MAX_TITLE, isArtifactType, isManifest, isVersionSource, isGenerationSummary } from '../../contract.js';
 import type { ArtifactType, ListResult, Manifest, Scope, TransferMode, VersionEntry, VersionSource } from '../../contract.js';
+import { DESIGN_IMAGE_LIMIT, IMAGE_LIMIT } from '../../image-limits.js';
 import { ArtifactError, errnoCode } from './errors.js';
-import { assertWithin, assertPlainPath, withWriteLock, writeAtomic } from './fsutil.js';
+import { assertWithin, assertPlainPath, withLock, withWriteLock, writeAtomic } from './fsutil.js';
 import { generationText, generationHash, generationSummary, parseGeneration } from './generation.js';
 import type { Generation } from './generation.js';
 import { declaredKit, getKit } from '../../kit.js';
@@ -417,6 +418,54 @@ export class ArtifactStore {
    */
   async manifest(root: ScopeRoot, id: string): Promise<Manifest> {
     return this.readManifest(await artifactDir(root, id));
+  }
+
+  async addAsset(root: ScopeRoot, id: string, bytes: Buffer, name?: string): Promise<string> {
+    if (name !== undefined && !/^[0-9a-f]{40}$/.test(name)) throw new ArtifactError('artifact/bad-request', 'The image hash must be 40 lowercase hexadecimal characters.');
+    const dir = await artifactDir(root, id);
+    return withWriteLock(root.root, dir, async () => {
+      const manifest = await this.readManifest(dir);
+      if (manifest.type !== 'design') throw new ArtifactError('artifact/unsupported-type', 'Only a design can hold image assets.');
+      if (bytes.length > IMAGE_LIMIT) throw new ArtifactError('artifact/bad-request', 'An image must be at most 5 MiB.');
+      const hash = name ?? createHash('sha1').update(bytes).digest('hex');
+      const assets = path.join(dir, 'assets');
+      const file = path.join(assets, hash);
+      const preview = path.join(dir, 'preview');
+      await assertPlainPath(root.root, file);
+      await assertPlainPath(root.root, preview);
+      let entries: string[];
+      try { entries = await fs.readdir(assets); }
+      catch (error) { if (errnoCode(error) !== 'ENOENT') throw error; entries = []; }
+      let total = 0;
+      for (const name of entries) {
+        const existing = path.join(assets, name);
+        await assertPlainPath(root.root, existing);
+        const stat = await fs.lstat(existing);
+        if (!stat.isFile()) throw new ArtifactError('artifact/corrupt', 'The asset directory contains a non-file.');
+        total += stat.size;
+      }
+      if (!entries.includes(hash) && total + bytes.length > DESIGN_IMAGE_LIMIT) {
+        throw new ArtifactError('artifact/bad-request', 'A design can hold at most 20 MiB of images.');
+      }
+      await fs.mkdir(assets, { recursive: true });
+      await writeAtomic(file, bytes);
+      await withLock(preview, async () => {
+        await assertPlainPath(root.root, preview);
+        await fs.rm(preview, { recursive: true, force: true });
+      });
+      return hash;
+    });
+  }
+
+  async readAsset(root: ScopeRoot, id: string, hash: string): Promise<Buffer> {
+    if (!/^[0-9a-f]{40}$/.test(hash)) throw new ArtifactError('artifact/bad-request', 'The image hash must be 40 lowercase hexadecimal characters.');
+    const dir = await artifactDir(root, id);
+    const manifest = await this.readManifest(dir);
+    if (manifest.type !== 'design') throw new ArtifactError('artifact/unsupported-type', 'Only a design can hold image assets.');
+    const file = path.join(dir, 'assets', hash);
+    await assertPlainPath(root.root, file);
+    if (!(await assertPlainFile(file))) throw new ArtifactError('artifact/not-found', 'The image asset is not stored.', { hash });
+    return fs.readFile(file);
   }
 
   private async versionMeta(root: ScopeRoot, dir: string, version: number): Promise<VersionEntry> {

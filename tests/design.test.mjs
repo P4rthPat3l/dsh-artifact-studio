@@ -1,5 +1,6 @@
 import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -1064,4 +1065,135 @@ test('FEAT-007 AC-140: a patch refuses changes the layer or the layout cannot ta
   const linked = await service.create(target, { type: 'design', title: 'Linked', content: '<Component name="Badge" w={60} h={24} /><Instance of="Badge" x={80} />', source: agent });
   await assert.rejects(tool.execute({ id: linked.id, baseVersion: 1, targetPath: '0', changes: { visible: false } }, exec), (error) => error.code === 'artifact/design-instances');
   for (const item of [nested, styled, linked]) assert.equal((await service.read(target, item.id)).manifest.version, 1);
+});
+
+
+const ASSET_PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=', 'base64');
+
+async function assetFixture() {
+  const f = await fixture();
+  const workspace = path.join(base, 'project-a');
+  await fs.mkdir(workspace, { recursive: true });
+  const file = path.join(workspace, 'asset.png');
+  await fs.writeFile(file, ASSET_PNG);
+  const host = { service: f.service, registry, workingDirectory: { ensure: async () => workspace } };
+  const tool = createTools(host).find((item) => item.name === 'artifact_asset');
+  const exec = { agent: { id: 'ses-a' }, signal: new AbortController().signal };
+  const design = await f.service.create(f.target, { type: 'design', title: 'Assets', content: DESIGN, source: agent });
+  return { ...f, workspace, file, tool, exec, design };
+}
+
+test('FEAT-016 AC-003: asset tool stores image without changing version and clears cache', async () => {
+  const { home, service, target, tool, exec, design } = await assetFixture();
+  await service.preview(target, design.id);
+  const dir = dirOf(home, design.id);
+  assert.ok((await fs.readdir(path.join(dir, 'preview'))).length > 0);
+  const result = await tool.execute({ id: design.id, path: 'asset.png' }, exec);
+  const hash = createHash('sha1').update(ASSET_PNG).digest('hex');
+  assert.deepEqual(result, { hash, mediaType: 'image/png', bytes: ASSET_PNG.length, width: 1, height: 1, fill: { type: 'IMAGE', color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true, imageHash: hash, imageScaleMode: 'FILL' } });
+  assert.deepEqual(await fs.readFile(path.join(dir, 'assets', hash)), ASSET_PNG);
+  assert.equal((await service.store.manifest(await service.root(target, design.id), design.id)).version, 1);
+  await assert.rejects(fs.stat(path.join(dir, 'preview')), { code: 'ENOENT' });
+  assert.match(tool.output.render({}, result)[0].text, /fills prop of a leaf Rectangle or Ellipse/);
+  assert.equal(tool.output.presentationMeta, undefined);
+});
+
+test('FEAT-016 AC-004: asset tool refuses invalid targets, paths, formats and caps', async () => {
+  const { home, service, target, workspace, tool, exec, design } = await assetFixture();
+  const page = await service.create(target, { type: 'page', title: 'Page', content: '<p>Hi</p>', source: agent });
+  await assert.rejects(tool.execute({ id: design.id, path: path.join(base, 'outside.png') }, exec), (e) => e.code === 'artifact/forbidden-path');
+  await assert.rejects(tool.execute({ id: page.id, path: 'asset.png' }, exec), (e) => e.code === 'artifact/unsupported-type');
+  await fs.writeFile(path.join(workspace, 'bad.svg'), '<svg/>');
+  await assert.rejects(tool.execute({ id: design.id, path: 'bad.svg' }, exec), (e) => e.code === 'artifact/bad-request');
+  await fs.writeFile(path.join(workspace, 'large.png'), Buffer.alloc(5 * 1024 * 1024 + 1));
+  await assert.rejects(tool.execute({ id: design.id, path: 'large.png' }, exec), (e) => e.code === 'artifact/bad-request' && /5 MiB/.test(e.message));
+  const assets = path.join(dirOf(home, design.id), 'assets');
+  await fs.mkdir(assets);
+  await fs.writeFile(path.join(assets, 'a'.repeat(40)), Buffer.alloc(20 * 1024 * 1024));
+  await assert.rejects(tool.execute({ id: design.id, path: 'asset.png' }, exec), (e) => e.code === 'artifact/bad-request' && /20 MiB/.test(e.message));
+});
+
+test('FEAT-016 AC-005: service and RPC read asset and refuse bad or missing hashes', async () => {
+  const { service, target, tool, exec, design } = await assetFixture();
+  const result = await tool.execute({ id: design.id, path: 'asset.png' }, exec);
+  const expected = { bytes: ASSET_PNG.toString('base64'), mediaType: 'image/png', width: 1, height: 1 };
+  assert.deepEqual(await service.readAsset(target, design.id, result.hash), expected);
+  const handler = createHandler(service);
+  assert.deepEqual(await handler('asset', { ...target, id: design.id, hash: result.hash }), { ok: true, value: expected });
+  assert.equal((await handler('asset', { ...target, id: design.id, hash: '../bad' })).error.code, 'artifact/bad-request');
+  assert.equal((await handler('asset', { ...target, id: design.id, hash: '0'.repeat(40) })).error.code, 'artifact/not-found');
+});
+
+function imageSource(hash) {
+  return '<Frame name="Board" w={64} h={64}><Rectangle name="Photo" w={64} h={64} fills={[{type:"IMAGE",color:{r:0,g:0,b:0,a:1},opacity:1,visible:true,imageHash:"' + hash + '",imageScaleMode:"FILL"}]} /></Frame>';
+}
+
+test('FEAT-016 AC-006: stored image renders in preview, SVG and fig', async () => {
+  const { home, service, target, tool, exec, design } = await assetFixture();
+  const asset = await tool.execute({ id: design.id, path: 'asset.png' }, exec);
+  assert.equal((await service.read(target, design.id)).version, 1);
+  await service.update(target, design.id, { baseVersion: 1, content: imageSource(asset.hash), source: editor });
+  const preview = await service.preview(target, design.id);
+  assert.equal(Buffer.from(preview.data, 'base64').readUInt32BE(16), 64);
+  assert.ok(!preview.info.warnings.some((warning) => warning.includes('Image asset')));
+  const svg = await service.export(target, design.id, 'svg');
+  assert.ok(Buffer.from(svg.data, 'base64').toString().includes('data:image/png'));
+  const node = await service.readNode(target, design.id, { path: '0.0' });
+  assert.equal(node.node.fills[0].type, 'IMAGE');
+  const fig = await service.export(target, design.id, 'fig');
+  const imported = await service.importDesign(target, { path: fig.path, source: agent });
+  assert.deepEqual(await fs.readFile(path.join(dirOf(home, imported.id), 'assets', asset.hash)), ASSET_PNG);
+  assert.ok(!(await service.read(target, imported.id)).designInfo.warnings.some((warning) => warning.includes('Image asset')));
+});
+
+test('FEAT-016 AC-007: missing image warns and adding it clears cached warning', async () => {
+  const { service, target, tool, exec, design } = await assetFixture();
+  const hash = createHash('sha1').update(ASSET_PNG).digest('hex');
+  await service.update(target, design.id, { baseVersion: 1, content: imageSource(hash), source: editor });
+  const warning = 'Image asset ' + hash + ' is not stored; add it with artifact_asset';
+  assert.ok((await service.read(target, design.id)).designInfo.warnings.includes(warning));
+  await tool.execute({ id: design.id, path: 'asset.png' }, exec);
+  assert.ok(!(await service.read(target, design.id)).designInfo.warnings.includes(warning));
+});
+
+test('FEAT-016 AC-008: fig import stores image assets', async () => {
+  const { home, service, target, tool, exec, design } = await assetFixture();
+  const asset = await tool.execute({ id: design.id, path: 'asset.png' }, exec);
+  await service.update(target, design.id, { baseVersion: 1, content: imageSource(asset.hash), source: editor });
+  const fig = await service.export(target, design.id, 'fig');
+  const imported = await service.importDesign(target, { path: fig.path, source: agent });
+  assert.deepEqual(await fs.readFile(path.join(dirOf(home, imported.id), 'assets', asset.hash)), ASSET_PNG);
+  assert.ok(!(await service.read(target, imported.id)).designInfo.warnings.some((warning) => warning.includes('Image asset')));
+});
+
+test('FEAT-016 AC-009: fig import skips an oversized image and warns it is missing', async () => {
+  const { SceneGraph } = await import('@open-pencil/scene-graph');
+  const { designJSXRenderer } = await import('@open-pencil/core/design-jsx');
+  const { exportFigFile } = await import('@open-pencil/core/io/formats/fig');
+  const graph = new SceneGraph();
+  const oversized = Buffer.alloc(6 * 1024 * 1024, 1);
+  const hash = createHash('sha1').update(oversized).digest('hex');
+  graph.images.set(hash, oversized);
+  await designJSXRenderer(async () => null).renderJSX(graph, imageSource(hash));
+  const file = path.join(base, 'oversized.fig');
+  await fs.writeFile(file, await exportFigFile(graph));
+  const { service, target } = await fixture();
+  const imported = await service.importDesign(target, { path: file, source: agent });
+  const result = await service.read(target, imported.id);
+  assert.ok(result.content.includes(hash));
+  assert.ok(result.designInfo.warnings.includes('Skipped 1 image(s) over the 5 MiB per-image or 20 MiB total limit.'));
+  assert.ok(result.designInfo.warnings.includes('Image asset ' + hash + ' is not stored; add it with artifact_asset'));
+});
+
+test('FEAT-016 AC-010: named image assets render when their name differs from SHA-1', async () => {
+  const { service, target, design } = await assetFixture();
+  const name = 'c'.repeat(40);
+  const root = await service.root(target, design.id);
+  await service.store.addAsset(root, design.id, ASSET_PNG, name);
+  await service.update(target, design.id, { baseVersion: 1, content: imageSource(name), source: editor });
+  const read = await service.read(target, design.id);
+  assert.ok(!read.designInfo.warnings.some((warning) => warning.includes('Image asset')));
+  assert.equal((await service.readAsset(target, design.id, name)).bytes, ASSET_PNG.toString('base64'));
+  const svg = await service.export(target, design.id, 'svg');
+  assert.ok(Buffer.from(svg.data, 'base64').toString().includes('data:image/png'));
 });

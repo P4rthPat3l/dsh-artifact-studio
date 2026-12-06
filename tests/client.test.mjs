@@ -281,6 +281,8 @@ function fakeHost() {
           item.manifest = { ...item.manifest, version: item.manifest.version + 1 };
           return { ok: true, value: { manifest: { ...item.manifest } } };
         }
+        case 'asset':
+          return { ok: true, value: { mediaType: 'image/png', width: 1, height: 1, bytes: 'AAEC/w==' } };
         case 'preview':
           if (state.previewHandler !== null) return state.previewHandler(payload);
           return {
@@ -2109,6 +2111,19 @@ async function canvasFixture(suffix, extra = {}) {
 async function flushCanvas() {
   await act(async () => { await settle(40); });
 }
+
+test('FEAT-016 AC-011: canvas loads and decodes an asset over RPC', async () => {
+  const { host, id, view } = await canvasFixture('01611');
+  try {
+    const loadImage = canvasDispatch.mounts[0].options.loadImage;
+    assert.equal(typeof loadImage, 'function');
+    const hash = 'a'.repeat(40);
+    assert.deepEqual(Array.from(await loadImage(hash)), [0, 1, 2, 255]);
+    assert.deepEqual(host.calls.filter((call) => call.endpoint === 'asset')[0].payload, { scope: 'workspace', workspaceId: 'ws-a', id, hash });
+    await loadImage(hash);
+    assert.equal(host.calls.filter((call) => call.endpoint === 'asset').length, 1);
+  } finally { await view.unmount(); }
+});
 
 test('FEAT-007 AC-017: the design tab mounts the canvas over the PNG', async () => {
   const gate = deferred();

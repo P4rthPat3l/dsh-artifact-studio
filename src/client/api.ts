@@ -142,6 +142,10 @@ function isPreview(value: unknown): value is PreviewResult {
   );
 }
 
+function isAsset(value: unknown): value is { mediaType: string; width: number; height: number; bytes: string } {
+  return isObject(value) && typeof value.mediaType === 'string' && typeof value.width === 'number' && typeof value.height === 'number' && typeof value.bytes === 'string';
+}
+
 /** Where a request goes: a scope and the workspace a library render borrows. */
 export interface Where {
   workspaceId: string | null;
@@ -177,6 +181,7 @@ export const api = {
   exportFile: (where: Where, id: string, format: ExportFormat, version?: number) =>
     call('export', { ...fields(where), id, format, version }, isExported),
   printable: (where: Where, id: string, version?: number) => call('printable', { ...fields(where), id, version }, isPrintable),
+  asset: (where: Where, id: string, hash: string) => call('asset', { ...fields(where), id, hash }, isAsset),
   preview: (where: Where, id: string, version?: number, signal?: AbortSignal) =>
     call('preview', { ...fields(where), id, ...(version === undefined ? {} : { version }) }, isPreview, signal),
 };

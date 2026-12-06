@@ -1,3 +1,4 @@
+import { selectImportImages } from './import-images.js';
 import { Buffer } from 'node:buffer';
 import fs from 'node:fs/promises';
 import { SceneGraph, getAxisAlignedWorldBounds } from '@open-pencil/scene-graph';
@@ -94,8 +95,9 @@ function messageOf(error: unknown): string {
  * @param source the Design JSX source.
  * @returns the graph, page, and warnings.
  */
-async function compile(source: string): Promise<Compiled> {
+async function compile(source: string, images: Array<{ hash: string; bytes: string }> = []): Promise<Compiled> {
   const graph = new SceneGraph();
+  for (const image of images) graph.images.set(image.hash, Buffer.from(image.bytes, 'base64'));
   const results = await renderJSX(graph, source);
   const page = graph.getPages()[0];
   if (page === undefined) throw new Error('The design has no page.');
@@ -249,6 +251,7 @@ function summarize(graph: SceneGraph, page: SceneNode, renderWarnings: readonly 
     outline: outlineOf(graph, page),
     warnings: [
       ...warnings,
+      ...capWarnings([...new Set(nodes.flatMap((node) => node.fills.filter((fill) => fill.type === 'IMAGE' && fill.imageHash && !graph.images.has(fill.imageHash)).map((fill) => 'Image asset ' + fill.imageHash + ' is not stored; add it with artifact_asset')))].sort(), 'missing images'),
       ...capWarnings(renderWarnings, 'render warnings'),
       ...lintWarnings(graph),
       ...capWarnings(layoutWarnings(graph, page), 'layout issues'),
@@ -289,7 +292,9 @@ async function handleImport(bytes64: string): Promise<WorkerResponse> {
   if (skipped > 0) {
     info.warnings.push(`The file holds ${skipped} more page${skipped === 1 ? '' : 's'}; only "${page.name}" was imported.`);
   }
-  return { ok: true, info, source };
+  const selected = selectImportImages(graph.images);
+  if (selected.skippedImages > 0) info.warnings.push('Skipped ' + selected.skippedImages + ' image(s) over the 5 MiB per-image or 20 MiB total limit.');
+  return { ok: true, info, source, images: selected.images.map(([hash, data]) => ({ hash, bytes: Buffer.from(data).toString('base64') })) };
 }
 
 /**
@@ -473,7 +478,7 @@ async function handlePatch(source: string, request: WorkerRequest): Promise<Work
   }
   let compiled: Compiled;
   try {
-    compiled = await compile(source);
+    compiled = await compile(source, request.images);
   } catch (error) {
     return compileFailure(error);
   }
@@ -773,7 +778,7 @@ async function handle(source: string, request: WorkerRequest): Promise<WorkerRes
   if (request.action === 'patch') return handlePatch(source, request);
   let compiled: Compiled;
   try {
-    compiled = await compile(source);
+    compiled = await compile(source, request.images);
   } catch (error) {
     return compileFailure(error);
   }
@@ -873,6 +878,7 @@ async function readRequest(): Promise<WorkerRequest> {
     nonce: fields.nonce,
     action: fields.action,
     source: fields.source,
+    ...(Array.isArray(fields.images) ? { images: fields.images.filter((item): item is { hash: string; bytes: string } => item !== null && typeof item === 'object' && typeof item.hash === 'string' && typeof item.bytes === 'string') } : {}),
     ...(typeof fields.maxSide === 'number' ? { maxSide: fields.maxSide } : {}),
     ...(fields.format === 'png' || fields.format === 'svg' || fields.format === 'fig' || fields.format === 'html-svg' ? { format: fields.format } : {}),
     ...(typeof fields.bytes === 'string' ? { bytes: fields.bytes } : {}),

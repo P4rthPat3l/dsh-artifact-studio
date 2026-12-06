@@ -1,3 +1,9 @@
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { IMAGE_LIMIT } from '../../image-limits.js';
+import { assertWithin } from './fsutil.js';
+import { imageInfo } from './image-info.js';
+import { scopeOfId } from '../../contract.js';
 import type { DesignNodeChanges, Manifest, PreviewResult, Scope } from '../../contract.js';
 import type { SheetWorkbook } from '../../sheet/index.js';
 import { checkPage } from './checks.js';
@@ -970,6 +976,35 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     },
   };
 
+  const assetTool: ToolDefinition = {
+    name: 'artifact_asset',
+    description: 'Copy a PNG, JPEG, WebP, or GIF image from the session workspace into a mockup. Images are limited to 5 MiB each and 20 MiB per mockup. Put the returned fill in the fills prop of a leaf Rectangle or Ellipse. This creates no version.',
+    parameters: { type: 'object', additionalProperties: false, required: ['id', 'path'], properties: { id: { type: 'string', description: 'Target mockup artifact id.' }, path: { type: 'string', description: 'Image file path relative to the session workspace, confined to that workspace.' }, workspaceId: WORKSPACE_PARAM } },
+    output: {
+      schema: { type: 'object', additionalProperties: false, required: ['hash', 'mediaType', 'bytes', 'width', 'height', 'fill'], properties: { hash: { type: 'string' }, mediaType: { type: 'string' }, bytes: { type: 'integer' }, width: { type: 'integer' }, height: { type: 'integer' }, fill: { type: 'object' } } },
+      render: (_args, value) => {
+        const data = record(value);
+        return [{ type: 'text', text: 'Image ' + String(data.hash) + ', ' + String(data.mediaType) + ', ' + String(data.width) + ' x ' + String(data.height) + ', ' + String(data.bytes) + ' bytes. Put this fill in the fills prop of a leaf Rectangle or Ellipse:\n' + JSON.stringify(data.fill) }];
+      },
+    },
+    async execute(args, exec) {
+      const fields = fieldsOf(args);
+      const id = requiredString(fields, 'id');
+      if (exec.agent === undefined) throw new ArtifactError('artifact/no-workspace', 'An image path needs an agent session.');
+      const workspace = await fs.realpath(await host.workingDirectory.ensure(exec.agent, exec.signal));
+      const sourcePath = path.resolve(workspace, requiredString(fields, 'path'));
+      await assertWithin(workspace, sourcePath);
+      const stat = await fs.stat(sourcePath);
+      if (!stat.isFile()) throw new ArtifactError('artifact/bad-request', 'The image path must name a file.', { path: sourcePath });
+      if (stat.size > IMAGE_LIMIT) throw new ArtifactError('artifact/bad-request', 'An image must be at most 5 MiB.', { path: sourcePath });
+      const bytes = await fs.readFile(sourcePath);
+      if (imageInfo(bytes) === undefined) throw new ArtifactError('artifact/bad-request', 'The file is not a supported PNG, JPEG, WebP, or GIF image.', { path: sourcePath });
+      const target = await targetFor(host, exec, id.startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
+      const result = await service.addAsset(target, id, { bytes, sourcePath });
+      return { ...result, fill: { type: 'IMAGE', color: { r: 0, g: 0, b: 0, a: 1 }, opacity: 1, visible: true, imageHash: result.hash, imageScaleMode: 'FILL' } };
+    },
+  };
+
   const importTool: ToolDefinition = {
     name: 'artifact_import',
     description:
@@ -1095,7 +1130,7 @@ export function createTools(host: ToolHost): ToolDefinition[] {
     },
   };
 
-  return [create, read, update, patch, sheetUpdate, list, remove, importTool, exportTool, brief, guideUpdate];
+  return [create, read, update, patch, sheetUpdate, list, remove, assetTool, importTool, exportTool, brief, guideUpdate];
 }
 
 /** The services the preview tool needs beyond the artifact host. */
@@ -1256,7 +1291,9 @@ export function createPreviewTool(host: ToolHost, services: PreviewServices): To
       let preview: PreviewResult;
       if (content !== undefined) {
         title = 'Draft mockup';
-        preview = await service.previewSource(content, path);
+        const scope = id === undefined ? undefined : scopeOfId(id);
+        const target = scope === undefined ? undefined : await targetFor(host, exec, scope, optionalString(fields, 'workspaceId'));
+        preview = await service.previewSource(content, path, target, scope === undefined ? undefined : id);
       } else {
         const target = await targetFor(host, exec, String(id).startsWith('art_lib_') ? 'library' : undefined, optionalString(fields, 'workspaceId'));
         const manifest = await service.store.manifest(await service.root(target, String(id)), String(id));

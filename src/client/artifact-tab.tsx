@@ -267,6 +267,21 @@ function ArtifactBody({ t, address, useTabInfo, onBack, workspaceName, workspace
   const { payload, draft, saving, conflict, failure, failureMessage } = state;
   const where = model.where;
   const id = address.id;
+  const imageCache = useRef(new Map<string, Uint8Array>());
+  const loadImage = useCallback(async (hash: string): Promise<Uint8Array | null> => {
+    const cached = imageCache.current.get(hash);
+    if (cached !== undefined) return cached;
+    try {
+      const image = await api.asset(where, id, hash);
+      const decoded = atob(image.bytes);
+      const bytes = Uint8Array.from(decoded, (character) => character.charCodeAt(0));
+      imageCache.current.set(hash, bytes);
+      return bytes;
+    } catch (error) {
+      if (codeOf(error) === 'artifact/not-found') return null;
+      throw error;
+    }
+  }, [where, id]);
   const dark = useHarnessDark();
   const [mode, setMode] = useState<Mode>('view');
   const [pageZoom, setPageZoom] = useState(1);
@@ -889,6 +904,7 @@ const [warningsDismissed, setWarningsDismissed] = useState<string | null>(null);
               ? <DesignCanvasView
                   t={t}
                   source={text}
+                  loadImage={loadImage}
                   revision={'0:' + state.revision}
                   title={payload.manifest.title}
                   mode={mode === 'edit' && !readOnly ? 'edit' : 'view'}

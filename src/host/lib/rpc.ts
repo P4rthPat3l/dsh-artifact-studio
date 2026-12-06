@@ -29,6 +29,7 @@ const ENDPOINTS = [
   'export',
   'printable',
   'preview',
+  'asset',
 ] as const;
 
 type Endpoint = (typeof ENDPOINTS)[number];
@@ -117,6 +118,8 @@ async function dispatch(service: ArtifactService, endpoint: Endpoint, fields: Fi
       return service.printable(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
     case 'preview':
       return service.preview(target, requiredString(fields, 'id'), optionalInteger(fields, 'version'));
+    case 'asset':
+      return service.readAsset(target, requiredString(fields, 'id'), requiredString(fields, 'hash'));
     default: {
       const unreachable: never = endpoint;
       throw new ArtifactError('artifact/not-found', `Unknown endpoint ${String(unreachable)}.`);

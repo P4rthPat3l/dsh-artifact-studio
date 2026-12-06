@@ -20,18 +20,19 @@ import type {
   VersionSource,
 } from '../../contract.js';
 import { DESIGN_RENDER_VERSION, DesignRenderer, PREVIEW_MAX_SIDE } from './design-render.js';
-import type { ImportedFig, RenderedPreview } from './design-render.js';
+import type { DesignImage, ImportedFig, RenderedPreview } from './design-render.js';
 import { generationHash, generationSummary } from './generation.js';
 import type { Generation } from './generation.js';
 import { declaredKit, getKit } from '../../kit.js';
 import { composeBrief, composeSheetBrief } from './brief.js';
-import { ArtifactError } from './errors.js';
+import { ArtifactError, errnoCode } from './errors.js';
+import { imageInfo } from './image-info.js';
 import { docToHtml, sheetToPrintableHtml, writeExport } from './export.js';
 import { findRecipe, readGuide, saveGuide } from './guide.js';
 import type { Guide, GuideLayers, GuidePatch } from './guide.js';
 import type { ResolvedRecipe } from './recipes.js';
-import { assertWithin, withLock, writeAtomic } from './fsutil.js';
-import { assertPlainFile, libraryRoot, requireWorkspace, workspaceRoot, workspaceRootExisting } from './paths.js';
+import { assertPlainPath, assertWithin, withLock, writeAtomic } from './fsutil.js';
+import { artifactDir, assertPlainFile, libraryRoot, requireWorkspace, workspaceRoot, workspaceRootExisting } from './paths.js';
 import type { RootConfig, ScopeRoot } from './paths.js';
 import { ArtifactStore, applyEdits, hashOf } from './store.js';
 import { parseSheetWorkbook, serializeSheetWorkbook } from '../../sheet/index.js';
@@ -307,10 +308,11 @@ export class ArtifactService {
     if (result.manifest.type !== 'design') {
       throw new ArtifactError('artifact/unsupported-type', 'Only a design has layers to read.', { type: result.manifest.type });
     }
+    const images = await this.imagesFor(root, id, result.content);
     if ('path' in input) {
-      return { manifest: result.manifest, version: result.version, node: await this.designs.readNode(result.content, input.path) };
+      return { manifest: result.manifest, version: result.version, node: await this.designs.readNode(result.content, input.path, images) };
     }
-    const matches = await this.designs.queryNodes(result.content, input.query);
+    const matches = await this.designs.queryNodes(result.content, input.query, images);
     return { manifest: result.manifest, version: result.version, matches: matches.matches, truncated: matches.truncated };
   }
 
@@ -355,10 +357,39 @@ export class ArtifactService {
     let next = input.content;
     if (next === undefined && input.edits !== undefined) next = applyEdits(existing.content, input.edits);
     if (next === undefined) return this.store.update(root, id, input);
-    const info = await this.designs.inspect(next);
+    const images = await this.imagesFor(root, id, next);
+    const info = await this.designs.inspect(next, images);
     const manifest = await this.store.update(root, id, { ...input, content: next, edits: undefined });
-    await this.writeInfo(root, id, next, info);
+    await this.writeInfo(root, id, next, info, images);
     return manifest;
+  }
+
+  private async imagesFor(root: ScopeRoot, id: string, source: string): Promise<DesignImage[]> {
+    const dir = path.join(await artifactDir(root, id), 'assets');
+    await assertPlainPath(root.root, dir);
+    let names: string[];
+    try { names = await fs.readdir(dir); }
+    catch (error) { if (errnoCode(error) !== 'ENOENT') throw error; return []; }
+    const images: DesignImage[] = [];
+    for (const hash of names) {
+      if (!/^[0-9a-f]{40}$/.test(hash) || !source.includes(hash)) continue;
+      images.push({ hash, bytes: await this.store.readAsset(root, id, hash) });
+    }
+    return images;
+  }
+
+  async addAsset(target: Target, id: string, input: { bytes: Buffer; sourcePath: string }): Promise<{ hash: string; mediaType: string; width: number; height: number; bytes: number }> {
+    const info = imageInfo(input.bytes);
+    if (info === undefined) throw new ArtifactError('artifact/bad-request', 'The file is not a supported PNG, JPEG, WebP, or GIF image.', { path: input.sourcePath });
+    const hash = await this.store.addAsset(await this.root(target, id), id, input.bytes);
+    return { hash, ...info, bytes: input.bytes.length };
+  }
+
+  async readAsset(target: Target, id: string, hash: string): Promise<{ mediaType: string; width: number; height: number; bytes: string }> {
+    const bytes = await this.store.readAsset(await this.root(target, id), id, hash);
+    const info = imageInfo(bytes);
+    if (info === undefined) throw new ArtifactError('artifact/corrupt', 'The stored image asset is invalid.', { hash });
+    return { ...info, bytes: bytes.toString('base64') };
   }
 
   /**
@@ -382,7 +413,19 @@ export class ArtifactService {
     const imported: ImportedFig = await this.designs.importFig(bytes);
     const name = path.basename(input.path).replace(/\.(fig|pen)$/i, '');
     const title = input.title ?? (name === '' ? 'Imported design' : name);
-    return this.create(target, { type: 'design', title, content: imported.source, source: input.source });
+    const manifest = await this.create(target, { type: 'design', title, content: imported.source, source: input.source });
+    const root = await this.root(target, manifest.id);
+    let invalidNames = 0;
+    for (const image of imported.images) {
+      if (!/^[0-9a-f]{40}$/.test(image.hash)) { invalidNames += 1; continue; }
+      await this.store.addAsset(root, manifest.id, image.bytes, image.hash);
+    }
+    const images = await this.imagesFor(root, manifest.id, imported.source);
+    const info = await this.designs.inspect(imported.source, images);
+    if (invalidNames > 0) info.warnings.push('Skipped ' + invalidNames + ' image(s) with invalid asset names.');
+    info.warnings.push(...imported.info.warnings.filter((warning) => warning.startsWith('Skipped ') || warning.startsWith('The file holds ')));
+    await this.writeInfo(root, manifest.id, imported.source, info, images);
+    return manifest;
   }
 
   /**
@@ -406,13 +449,14 @@ export class ArtifactService {
       throw new ArtifactError('artifact/unsupported-type', 'Only a design takes a patch.', { type: current.type });
     }
     const existing = await this.store.read(root, id);
-    const patched = await this.designs.patch(existing.content, { targetPath: input.targetPath, patch: input.patch, changes: input.changes });
+    const images = await this.imagesFor(root, id, existing.content + (input.patch ?? ''));
+    const patched = await this.designs.patch(existing.content, { targetPath: input.targetPath, patch: input.patch, changes: input.changes }, images);
     const manifest = await this.store.update(root, id, {
       baseVersion: input.baseVersion,
       content: patched.source,
       source: input.source,
     });
-    await this.writeInfo(root, id, patched.source, patched.info);
+    await this.writeInfo(root, id, patched.source, patched.info, images.filter((image) => patched.source.includes(image.hash)));
     return manifest;
   }
 
@@ -504,7 +548,7 @@ export class ArtifactService {
     const root = await this.root(target, id);
     const result = await this.store.read(root, id, version);
     const { manifest, content, version: readVersion } = result;
-    return writeExport(root, { ...manifest, version: readVersion }, content, format, BUILT_IN, this.now(), this.designs, sheet, layerPath);
+    return writeExport(root, { ...manifest, version: readVersion }, content, format, BUILT_IN, this.now(), this.designs, sheet, layerPath, manifest.type === 'design' ? await this.imagesFor(root, id, content) : []);
   }
 
   /**
@@ -522,10 +566,11 @@ export class ArtifactService {
     if (manifest.type !== 'design') {
       throw new ArtifactError('artifact/unsupported-type', 'Only a design has a rendered preview.', { type: manifest.type });
     }
-    const cached = layerPath === undefined ? await this.readPreview(root, id, content) : undefined;
+    const images = await this.imagesFor(root, id, content);
+    const cached = layerPath === undefined ? await this.readPreview(root, id, content, images) : undefined;
     if (cached !== undefined) return cached;
-    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath);
-    if (layerPath === undefined) await this.writePreview(root, id, content, rendered);
+    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images);
+    if (layerPath === undefined) await this.writePreview(root, id, content, rendered, images);
     return {
       mediaType: 'image/png',
       data: rendered.bytes.toString('base64'),
@@ -544,11 +589,12 @@ export class ArtifactService {
    * @param layerPath the dotted design layer to render instead of the whole design.
    * @returns the preview.
    */
-  async previewSource(content: string, layerPath?: string): Promise<PreviewResult> {
+  async previewSource(content: string, layerPath?: string, target?: Target, id?: string): Promise<PreviewResult> {
     if (content.trim() === '') {
       throw new ArtifactError('artifact/bad-request', 'A preview of unsaved content needs the Design JSX source.');
     }
-    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath);
+    const images = target !== undefined && id !== undefined ? await this.imagesFor(await this.root(target, id), id, content) : [];
+    const rendered = await this.designs.preview(content, PREVIEW_MAX_SIDE, layerPath, images);
     return {
       mediaType: 'image/png',
       data: rendered.bytes.toString('base64'),
@@ -567,9 +613,10 @@ export class ArtifactService {
    * @param content the design source.
    * @returns the paths.
    */
-  private previewPaths(root: ScopeRoot, id: string, content: string): PreviewPaths {
+  private previewPaths(root: ScopeRoot, id: string, content: string, images: DesignImage[]): PreviewPaths {
     const dir = path.join(root.root, id, 'preview');
-    const key = hashOf(`v${String(DESIGN_RENDER_VERSION)}\n${content}`).slice('sha256:'.length);
+    const hashes = images.map((image) => image.hash).sort();
+    const key = hashOf(`v${String(DESIGN_RENDER_VERSION)}\n${content}${hashes.length === 0 ? '' : '\n' + hashes.join('\n')}`).slice('sha256:'.length);
     return { dir, png: path.join(dir, `${key}.png`), meta: path.join(dir, `${key}.json`) };
   }
 
@@ -580,9 +627,9 @@ export class ArtifactService {
    * @param content the design source.
    * @returns the preview, or undefined.
    */
-  private async readPreview(root: ScopeRoot, id: string, content: string): Promise<PreviewResult | undefined> {
+  private async readPreview(root: ScopeRoot, id: string, content: string, images: DesignImage[]): Promise<PreviewResult | undefined> {
     try {
-      const paths = this.previewPaths(root, id, content);
+      const paths = this.previewPaths(root, id, content, images);
       await assertWithin(root.root, paths.dir);
       if (!(await assertPlainFile(paths.png)) || !(await assertPlainFile(paths.meta))) return undefined;
       const parsed: unknown = JSON.parse(await fs.readFile(paths.meta, 'utf8'));
@@ -611,11 +658,12 @@ export class ArtifactService {
    * @returns the summary, or undefined when the renderer is unavailable.
    */
   private async infoFor(root: ScopeRoot, id: string, content: string): Promise<DesignInfo | undefined> {
-    const cached = await this.readCachedInfo(root, id, content);
+    const images = await this.imagesFor(root, id, content);
+    const cached = await this.readCachedInfo(root, id, content, images);
     if (cached !== undefined) return cached;
     try {
-      const info = await this.designs.inspect(content);
-      await this.writeInfo(root, id, content, info);
+      const info = await this.designs.inspect(content, images);
+      await this.writeInfo(root, id, content, info, images);
       return info;
     } catch (error) {
       console.warn('[dsh-artifact-studio] design summary failed', id, error instanceof Error ? error.message : error);
@@ -630,9 +678,9 @@ export class ArtifactService {
    * @param content the design source.
    * @returns the summary, or undefined.
    */
-  private async readCachedInfo(root: ScopeRoot, id: string, content: string): Promise<DesignInfo | undefined> {
+  private async readCachedInfo(root: ScopeRoot, id: string, content: string, images: DesignImage[]): Promise<DesignInfo | undefined> {
     try {
-      const paths = this.previewPaths(root, id, content);
+      const paths = this.previewPaths(root, id, content, images);
       await assertWithin(root.root, paths.dir);
       if (!(await assertPlainFile(paths.meta))) return undefined;
       const parsed: unknown = JSON.parse(await fs.readFile(paths.meta, 'utf8'));
@@ -651,9 +699,9 @@ export class ArtifactService {
    * @param content the design source.
    * @param info the summary.
    */
-  private async writeInfo(root: ScopeRoot, id: string, content: string, info: DesignInfo): Promise<void> {
+  private async writeInfo(root: ScopeRoot, id: string, content: string, info: DesignInfo, images: DesignImage[] = []): Promise<void> {
     try {
-      const paths = this.previewPaths(root, id, content);
+      const paths = this.previewPaths(root, id, content, images);
       await assertWithin(root.root, paths.dir);
       await withLock(paths.dir, async () => {
         await fs.mkdir(paths.dir, { recursive: true });
@@ -678,9 +726,10 @@ export class ArtifactService {
     id: string,
     content: string,
     { info, width, height, scale, bytes }: RenderedPreview,
+    images: DesignImage[],
   ): Promise<void> {
     try {
-      const paths = this.previewPaths(root, id, content);
+      const paths = this.previewPaths(root, id, content, images);
       await assertWithin(root.root, paths.dir);
       await withLock(paths.dir, async () => {
         await fs.mkdir(paths.dir, { recursive: true });

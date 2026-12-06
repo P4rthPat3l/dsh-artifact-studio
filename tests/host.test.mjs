@@ -618,8 +618,8 @@ test('AC-070: only the core artifact skill registers and the tools load without 
     workspaceRegistry: registry,
     workingDirectory: { ensure: async () => wsA },
   });
-  assert.equal(registered.length, 11);
-  assert.ok(registered.includes('artifact_brief') && registered.includes('artifact_guide_update') && registered.includes('artifact_import') && registered.includes('artifact_patch'));
+  assert.equal(registered.length, 12);
+  assert.ok(registered.includes('artifact_brief') && registered.includes('artifact_guide_update') && registered.includes('artifact_import') && registered.includes('artifact_patch') && registered.includes('artifact_asset'));
 });
 
 test('AC-071: write tools point to the technical brief without requiring a skill', () => {
