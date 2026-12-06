@@ -1379,7 +1379,7 @@ test('AC-023: locale dictionaries cover every used key', async () => {
   const used = new Set();
   for (const file of sources.filter((name) => /\.(ts|tsx)$/.test(name))) {
     const text = await fs.readFile(path.join(root, 'src/client', file), 'utf8');
-    for (const match of text.matchAll(/\bt\(\s*'([a-zA-Z0-9.]+)'/g)) used.add(match[1]);
+    for (const match of text.matchAll(/\bt\(\s*'([a-zA-Z0-9]+(?:\.[a-zA-Z0-9]+)*)'/g)) used.add(match[1]);
   }
   const dynamic = [
     'scope.workspace', 'scope.library', 'type.page', 'type.doc', 'type.design', 'type.sheet',
@@ -1867,10 +1867,11 @@ test('AC-076: page code is read-only until Edit', async () => {
 test('AC-077: documents use the artifact typography and a selection toolbar', async () => {
   const { view } = await docFixture('surface077', 1, 'Opening words');
   try {
+    const { DEFAULT_TOKENS } = await import('../src/contract.ts');
     const page = view.container.querySelector('.art-docpage');
     assert.ok(page, 'no page surface');
-    assert.equal(page.style.getPropertyValue('--artifact-font-display'), 'Georgia, serif');
-    assert.equal(page.style.getPropertyValue('--artifact-color-surface'), '#f8fafc');
+    assert.equal(page.style.getPropertyValue('--artifact-font-display'), DEFAULT_TOKENS.typography.displayFamily);
+    assert.equal(page.style.getPropertyValue('--artifact-color-surface'), DEFAULT_TOKENS.colors.surface);
     assert.equal(view.container.querySelector('.art-doc-toolbar'), null, 'the toolbar shows with no selection');
     await selectDoc(view, 7);
     const toolbar = view.container.querySelector('.art-doc-toolbar');
@@ -2731,8 +2732,8 @@ test('FEAT-007 AC-060: mockup covers wait for visibility', async () => {
 
 test('FEAT-007 AC-061: the skill calls the type a mockup', async () => {
   const { ARTIFACT_DESIGN_SKILL } = await import('../src/host/lib/skill.ts');
-  assert.match(ARTIFACT_DESIGN_SKILL.content, /Call this artifact a mockup when you talk to the user/);
-  assert.match(ARTIFACT_DESIGN_SKILL.content, /tools still take type/);
+  assert.match(ARTIFACT_DESIGN_SKILL.content, /design is a Mockup or wireframe/);
+  assert.ok(ARTIFACT_DESIGN_SKILL.content.includes('artifact_brief({ type: "design" })'), 'the skill no longer uses the design type');
 });
 
 test('FEAT-007 AC-062: an empty design shows a hint in the canvas', async () => {
@@ -2824,6 +2825,13 @@ async function openSheetMenu(element, x, y, target = '.art-sheet-scroll') {
   });
   assert.equal(event.defaultPrevented, true, 'the browser menu was not replaced');
   return [...element.querySelectorAll('[role="menuitem"]')];
+}
+
+/** The one row header for a row number, including the frozen row 1. */
+function rowHeadOf(element, row) {
+  const head = [...element.querySelectorAll('.art-sheet-rowhead')].find((item) => item.querySelector('.art-sheet-headbutton')?.textContent === String(row));
+  assert.ok(head, 'no row header for row ' + String(row));
+  return head;
 }
 
 /** Click one cell of the mounted grid. */
@@ -3260,8 +3268,7 @@ test('SHEET-AC-115: the wrap button wraps a cell and grows its row', async () =>
   });
   const { element, handle, changes } = await mountSheet(content);
   try {
-    const rowHeads = () => element.querySelectorAll('.art-sheet-rowhead');
-    assert.equal(rowHeads()[1].style.top, '28px');
+    assert.equal(rowHeadOf(element, 2).style.top, '28px');
     await click([...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.wrap'));
     const draft = JSON.parse(changes[changes.length - 1]);
     assert.equal(draft.sheets[0].cells.A1.style.wrap, true);
@@ -3270,14 +3277,14 @@ test('SHEET-AC-115: the wrap button wraps a cell and grows its row', async () =>
     assert.ok(height > 28, 'the wrapped row should grow, got ' + String(height));
     assert.equal(cell.style.whiteSpace, 'pre-wrap');
     // The grid paints the row and the row header from one geometry.
-    assert.equal(Number.parseFloat(rowHeads()[0].style.height), height);
-    assert.equal(Number.parseFloat(rowHeads()[1].style.top), height);
+    assert.equal(Number.parseFloat(rowHeadOf(element, 1).style.height), height);
+    assert.equal(Number.parseFloat(rowHeadOf(element, 2).style.top), height);
     const wrapButton = [...element.querySelectorAll('button')].find((button) => button.getAttribute('aria-label') === 'sheet.wrap');
     assert.equal(wrapButton.getAttribute('aria-pressed'), 'true');
     await click(wrapButton);
     const cleared = JSON.parse(changes[changes.length - 1]);
     assert.equal(cleared.sheets[0].cells.A1.style, undefined);
-    assert.equal(rowHeads()[1].style.top, '28px');
+    assert.equal(rowHeadOf(element, 2).style.top, '28px');
   } finally {
     handle.destroy();
     element.remove();
@@ -3492,7 +3499,7 @@ test('SHEET-AC-120: the cell menu inserts a row and moves formulas and the selec
 test('SHEET-AC-121: header menus act on the selected row or column', async () => {
   const first = await mountSheet();
   try {
-    const rowHead = first.element.querySelectorAll('.art-sheet-rowhead')[2];
+    const rowHead = rowHeadOf(first.element, 3);
     const items = await openSheetMenu(first.element, 10, 10, rowHead);
     const remove = items.find((item) => item.textContent.startsWith('sheet.deleteRows'));
     assert.ok(remove, 'the delete-row action is missing');
@@ -3541,7 +3548,7 @@ test('SHEET-AC-122: a read-only sheet menu offers only copy and reports a refuse
 test('SHEET-AC-123: the header menu moves a row and a column with their formulas', async () => {
   const first = await mountSheet();
   try {
-    const rowHead = first.element.querySelectorAll('.art-sheet-rowhead')[1];
+    const rowHead = rowHeadOf(first.element, 2);
     const items = await openSheetMenu(first.element, 10, 10, rowHead);
     const down = items.find((item) => item.textContent.startsWith('sheet.moveRowsDown'));
     assert.ok(down, 'the move-row action is missing');
